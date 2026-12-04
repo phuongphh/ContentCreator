@@ -20,6 +20,7 @@ import anthropic
 import sys
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import claude_compat
 import config
 from processors.prompt_loader import load_prompt, render
 from processors.ai_usage import log_token_usage
@@ -44,13 +45,31 @@ _RESPONSE_SNIPPET_CHARS = 600
 # — a 200-token HTTP-200 reply that carries no parseable object, so all 3
 # retries fail identically and the story yields 0 video. Prefilling makes a
 # preamble structurally impossible: the first token the model can emit is the
-# JSON body. This is the canonical Anthropic technique for guaranteed-JSON
-# output and is supported on claude-sonnet-4-5. The "{" is NOT echoed back in
+# JSON body. Models up to 4.5 accept it; Claude 5.x reject a prefilled turn
+# with HTTP 400, so _rewrite_messages sends it only where the model takes it
+# (on 5.x the parser's preamble/fence handling carries it). The "{" is NOT echoed back in
 # the response content, so we prepend it before parsing (see rewrite_story).
 # It composes with the #82 truncation handling untouched: a reply cut off at
 # max_tokens still lacks its closing brace, so _extract_json raises and the
 # ×1.5 escalation kicks in exactly as before.
 _JSON_PREFILL = "{"
+
+
+
+def _rewrite_messages(prompt: str, model: str) -> list[dict]:
+    """The request's messages: the prompt, then the "{" prefill where the model takes one.
+
+    Claude 5.x returns HTTP 400 for a prefilled assistant turn, so on those models
+    the request ends with the user turn. _extract_rewrite_json already parses a
+    complete object, behind a preamble or a fence, so the reply still parses; a
+    reply with no object at all is retried and then sent for review as before.
+    """
+    messages = [{"role": "user", "content": prompt}]
+    if claude_compat.supports_prefill(model):
+        # Prefill "{" — forces a pure-JSON continuation (issue #84).
+        messages.append({"role": "assistant", "content": _JSON_PREFILL})
+    return messages
+
 
 _REQUIRED_FIELDS = ("title", "hook", "script", "vn_commentary", "thumbnail_prompt", "tags")
 
@@ -308,18 +327,14 @@ class _RewriteParseError(Exception):
 
 
 def _reply_text(message) -> str:
-    """Return the first text block of a message, stripped ('' if none).
+    """Return the reply's text, stripped ('' if none); thinking blocks are skipped.
 
     Sturdier than ``message.content[0].text``: a leading non-text block or an
     empty ``content`` list (possible when a reply is truncated to nothing)
     would otherwise raise IndexError/AttributeError instead of failing as a
     plain parse error.
     """
-    for block in getattr(message, "content", None) or []:
-        text = getattr(block, "text", None)
-        if text is not None:
-            return text.strip()
-    return ""
+    return claude_compat.reply_text(message)
 
 
 def _extract_json(text: str) -> dict:
@@ -515,13 +530,10 @@ def _rewrite_story(story_id: int, force_format: str | None = None) -> dict | Non
     for attempt in range(_MAX_ATTEMPTS):
         try:
             message = client.messages.create(
-                model="claude-sonnet-4-5",
+                model=config.SONNET_MODEL,
+                **claude_compat.request_options(config.SONNET_MODEL),
                 max_tokens=max_tokens,
-                messages=[
-                    {"role": "user", "content": prompt},
-                    # Prefill "{" — forces a pure-JSON continuation (issue #84).
-                    {"role": "assistant", "content": _JSON_PREFILL},
-                ],
+                messages=_rewrite_messages(prompt, config.SONNET_MODEL),
             )
             log_token_usage("drama_rewriter", story_id, message)
             got_reply = True

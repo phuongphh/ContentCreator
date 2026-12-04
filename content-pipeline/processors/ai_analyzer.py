@@ -9,6 +9,7 @@ import anthropic
 import sys
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import claude_compat
 import config
 from storage.database import (
     choose_article_content,
@@ -65,13 +66,14 @@ def analyze_article(full_content: str, title: str = "", source: str = "") -> dic
     for attempt in range(3):
         try:
             message = client.messages.create(
-                model="claude-sonnet-4-5",
+                model=config.SONNET_MODEL,
+                **claude_compat.request_options(config.SONNET_MODEL),
                 max_tokens=1000,
                 messages=[{"role": "user", "content": prompt}],
             )
             from processors.ai_usage import log_token_usage
             log_token_usage("ai_analyzer", None, message, ref_type="article")
-            response_text = message.content[0].text.strip()
+            response_text = claude_compat.reply_text(message)
             # Extract JSON from markdown code blocks or raw text
             json_match = re.search(r'\{.*\}', response_text, re.DOTALL)
             if not json_match:

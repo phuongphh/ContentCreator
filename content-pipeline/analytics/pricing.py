@@ -24,6 +24,13 @@ logger = logging.getLogger(__name__)
 
 # USD trên 1 TRIỆU token (input, output). Chỉ là mặc định — override qua env.
 _DEFAULT_PRICING: dict[str, tuple[float, float]] = {
+    # 5.5 series, Anthropic pricing page (12/2026). Haiku 5.5 is the rate for
+    # prompts up to 100,000 tokens ($0.50/$2.50 above that); every Haiku call
+    # here sends a few hundred. Override via PRICE_<MODEL>_IN/_OUT env.
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-sonnet-5-5": (2.0, 10.0),
+    "claude-opus-5-5": (4.0, 20.0),
+    # 4.5 series kept for historical cost_logs rows.
     "claude-haiku-4-5": (1.0, 5.0),
     "claude-sonnet-4-5": (3.0, 15.0),
     "claude-opus-4-5": (5.0, 25.0),

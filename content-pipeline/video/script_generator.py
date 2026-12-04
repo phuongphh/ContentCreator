@@ -18,6 +18,7 @@ import anthropic
 import sys
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import claude_compat
 import config
 
 logger = logging.getLogger(__name__)
@@ -106,11 +107,12 @@ def _call_ai(prompt: str, script_type: str) -> dict | None:
         try:
             max_tok = 3000 if script_type == "long" else 1500
             message = client.messages.create(
-                model="claude-sonnet-4-5",
+                model=config.SONNET_MODEL,
+                **claude_compat.request_options(config.SONNET_MODEL),
                 max_tokens=max_tok,
                 messages=[{"role": "user", "content": prompt}],
             )
-            text = message.content[0].text.strip()
+            text = claude_compat.reply_text(message)
             result = _parse_response(text, script_type)
             if result:
                 return result
