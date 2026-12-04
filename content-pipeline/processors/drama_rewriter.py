@@ -45,7 +45,7 @@ _RESPONSE_SNIPPET_CHARS = 600
 # retries fail identically and the story yields 0 video. Prefilling makes a
 # preamble structurally impossible: the first token the model can emit is the
 # JSON body. This is the canonical Anthropic technique for guaranteed-JSON
-# output and is supported on claude-sonnet-4-5. The "{" is NOT echoed back in
+# output and is supported on the Sonnet tier. The "{" is NOT echoed back in
 # the response content, so we prepend it before parsing (see rewrite_story).
 # It composes with the #82 truncation handling untouched: a reply cut off at
 # max_tokens still lacks its closing brace, so _extract_json raises and the
@@ -515,7 +515,7 @@ def _rewrite_story(story_id: int, force_format: str | None = None) -> dict | Non
     for attempt in range(_MAX_ATTEMPTS):
         try:
             message = client.messages.create(
-                model="claude-sonnet-4-5",
+                model=config.SONNET_MODEL,
                 max_tokens=max_tokens,
                 messages=[
                     {"role": "user", "content": prompt},

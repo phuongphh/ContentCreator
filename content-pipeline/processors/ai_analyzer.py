@@ -65,7 +65,7 @@ def analyze_article(full_content: str, title: str = "", source: str = "") -> dic
     for attempt in range(3):
         try:
             message = client.messages.create(
-                model="claude-sonnet-4-5",
+                model=config.SONNET_MODEL,
                 max_tokens=1000,
                 messages=[{"role": "user", "content": prompt}],
             )

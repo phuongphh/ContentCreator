@@ -8,6 +8,22 @@ if not DEVELOPMENT:
 
 # API Keys
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
+
+
+def _claude_model(env_name: str, default: str) -> str:
+    """Model id from env; blank or non claude-* value falls back to default."""
+    value = (os.getenv(env_name) or "").strip()
+    return value if value.startswith("claude-") else default
+
+
+# --- Claude model tiers (one env-backed setting per tier) ---
+# HAIKU_MODEL: article scoring, drama rubric scoring.
+# SONNET_MODEL: article analysis, narrative report, script generation, drama
+#   rewrite, theme detect, longform compile.
+# OPUS_MODEL: reserved for the top tier.
+HAIKU_MODEL = _claude_model("HAIKU_MODEL", "claude-haiku-5-5")
+SONNET_MODEL = _claude_model("SONNET_MODEL", "claude-sonnet-5-5")
+OPUS_MODEL = _claude_model("OPUS_MODEL", "claude-opus-5-5")
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 # Kênh Telegram "Bé MC" nhận video đã render để upload TikTok THỦ CÔNG. TikTok

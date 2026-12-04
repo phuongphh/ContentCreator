@@ -18,6 +18,13 @@ class TestRates(unittest.TestCase):
     def test_prefix_match_dated_id(self):
         self.assertEqual(pricing.rates_for("claude-haiku-4-5-20251001"), (1.0, 5.0))
 
+    def test_55_models_priced(self):
+        for m in ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"):
+            self.assertIsNotNone(pricing.rates_for(m))
+
+    def test_old_45_still_priced(self):
+        self.assertIsNotNone(pricing.rates_for("claude-sonnet-4-5"))
+
     def test_unknown_model_none(self):
         self.assertIsNone(pricing.rates_for("gpt-9"))
 

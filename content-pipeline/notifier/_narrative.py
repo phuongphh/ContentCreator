@@ -89,7 +89,7 @@ def generate_narrative_report(articles: list[dict]) -> str | None:
     for attempt in range(3):
         try:
             message = client.messages.create(
-                model="claude-sonnet-4-5",
+                model=config.SONNET_MODEL,
                 max_tokens=4000,
                 messages=[{"role": "user", "content": prompt}],
             )

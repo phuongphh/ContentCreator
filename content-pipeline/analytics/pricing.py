@@ -24,6 +24,12 @@ logger = logging.getLogger(__name__)
 
 # USD trên 1 TRIỆU token (input, output). Chỉ là mặc định — override qua env.
 _DEFAULT_PRICING: dict[str, tuple[float, float]] = {
+    # 5.5 series: PLACEHOLDER rates (same as 4.5) — TO BE CONFIRMED against
+    # Anthropic's pricing page; override via PRICE_<MODEL>_IN/_OUT env.
+    "claude-haiku-5-5": (1.0, 5.0),
+    "claude-sonnet-5-5": (3.0, 15.0),
+    "claude-opus-5-5": (5.0, 25.0),
+    # 4.5 series kept for historical cost_logs rows.
     "claude-haiku-4-5": (1.0, 5.0),
     "claude-sonnet-4-5": (3.0, 15.0),
     "claude-opus-4-5": (5.0, 25.0),

@@ -49,7 +49,7 @@ def score_article(title: str, summary: str) -> float | None:
     for attempt in range(3):
         try:
             message = client.messages.create(
-                model="claude-haiku-4-5",
+                model=config.HAIKU_MODEL,
                 max_tokens=200,
                 messages=[{"role": "user", "content": prompt}],
             )

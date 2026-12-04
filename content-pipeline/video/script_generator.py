@@ -106,7 +106,7 @@ def _call_ai(prompt: str, script_type: str) -> dict | None:
         try:
             max_tok = 3000 if script_type == "long" else 1500
             message = client.messages.create(
-                model="claude-sonnet-4-5",
+                model=config.SONNET_MODEL,
                 max_tokens=max_tok,
                 messages=[{"role": "user", "content": prompt}],
             )

@@ -60,7 +60,7 @@ def detect_theme(candidate_stories: list[dict]) -> dict | None:
     for attempt in range(3):
         try:
             message = client.messages.create(
-                model="claude-sonnet-4-5", max_tokens=500,
+                model=config.SONNET_MODEL, max_tokens=500,
                 messages=[{"role": "user", "content": prompt}],
             )
             log_token_usage("drama_theme_detect", f"{len(candidate_stories)}_stories", message)
@@ -120,7 +120,7 @@ def compile_long_form(selected_stories: list[dict], theme: str) -> dict | None:
     for attempt in range(3):
         try:
             message = client.messages.create(
-                model="claude-sonnet-4-5", max_tokens=4000,
+                model=config.SONNET_MODEL, max_tokens=4000,
                 messages=[{"role": "user", "content": prompt}],
             )
             log_token_usage("drama_compiler", theme, message)
