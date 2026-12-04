@@ -16,6 +16,7 @@ import anthropic
 import sys
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import claude_compat
 import config
 from processors.prompt_loader import load_prompt, render
 from processors.ai_usage import log_token_usage
@@ -60,11 +61,13 @@ def detect_theme(candidate_stories: list[dict]) -> dict | None:
     for attempt in range(3):
         try:
             message = client.messages.create(
-                model=config.SONNET_MODEL, max_tokens=500,
+                model=config.SONNET_MODEL,
+                **claude_compat.request_options(config.SONNET_MODEL),
+                max_tokens=500,
                 messages=[{"role": "user", "content": prompt}],
             )
             log_token_usage("drama_theme_detect", f"{len(candidate_stories)}_stories", message)
-            response_text = message.content[0].text.strip()
+            response_text = claude_compat.reply_text(message)
             json_match = re.search(r"\{.*\}", response_text, re.DOTALL)
             if not json_match:
                 raise json.JSONDecodeError("No JSON object found", response_text, 0)
@@ -120,11 +123,13 @@ def compile_long_form(selected_stories: list[dict], theme: str) -> dict | None:
     for attempt in range(3):
         try:
             message = client.messages.create(
-                model=config.SONNET_MODEL, max_tokens=4000,
+                model=config.SONNET_MODEL,
+                **claude_compat.request_options(config.SONNET_MODEL),
+                max_tokens=4000,
                 messages=[{"role": "user", "content": prompt}],
             )
             log_token_usage("drama_compiler", theme, message)
-            response_text = message.content[0].text.strip()
+            response_text = claude_compat.reply_text(message)
             json_match = re.search(r"\{.*\}", response_text, re.DOTALL)
             if not json_match:
                 raise json.JSONDecodeError("No JSON object found", response_text, 0)

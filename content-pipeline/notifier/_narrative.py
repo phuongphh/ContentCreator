@@ -14,6 +14,7 @@ import anthropic
 import sys
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import claude_compat
 import config
 
 logger = logging.getLogger(__name__)
@@ -90,10 +91,11 @@ def generate_narrative_report(articles: list[dict]) -> str | None:
         try:
             message = client.messages.create(
                 model=config.SONNET_MODEL,
+                **claude_compat.request_options(config.SONNET_MODEL),
                 max_tokens=4000,
                 messages=[{"role": "user", "content": prompt}],
             )
-            narrative = message.content[0].text.strip()
+            narrative = claude_compat.reply_text(message)
             logger.info("Generated narrative report (%d chars)", len(narrative))
             return narrative
         except anthropic.RateLimitError:

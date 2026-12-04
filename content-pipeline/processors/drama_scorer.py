@@ -21,6 +21,7 @@ import anthropic
 import sys
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import claude_compat
 import config
 from processors.prompt_loader import load_prompt, render
 from processors.ai_usage import log_token_usage
@@ -75,11 +76,12 @@ def score_story(story_id: int) -> dict | None:
         try:
             message = client.messages.create(
                 model=config.HAIKU_MODEL,
+                **claude_compat.request_options(config.HAIKU_MODEL),
                 max_tokens=300,
                 messages=[{"role": "user", "content": prompt}],
             )
             log_token_usage("drama_scorer", story_id, message)
-            response_text = message.content[0].text.strip()
+            response_text = claude_compat.reply_text(message)
             json_match = re.search(r"\{.*\}", response_text, re.DOTALL)
             if not json_match:
                 raise json.JSONDecodeError("No JSON object found", response_text, 0)

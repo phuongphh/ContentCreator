@@ -1015,7 +1015,11 @@ SKIP_KEYWORDS = [
 
 ## AI Scoring — ai_scorer.py
 
-**Model:** `claude-haiku-4-5` (rẻ nhất, đủ dùng cho tác vụ chấm điểm đơn giản)
+**Model:** `config.HAIKU_MODEL` (mặc định `claude-haiku-5-5`, đổi qua `.env`) — rẻ nhất, đủ dùng cho chấm điểm.
+Mọi lời gọi Claude đi qua `claude_compat`: Claude 5.x bật thinking mặc định (câu trả lời có thể mở đầu bằng khối
+`thinking`, thinking tính vào `max_tokens`) và từ chối prefill lượt assistant (HTTP 400). `request_options(model)`
+tắt thinking đúng cách từng model nhận (Sonnet 5.5 `between_tools`, Haiku 5.5 `disabled`), `reply_text(message)`
+đọc chữ theo loại khối thay vì `content[0].text`, `supports_prefill(model)` chỉ đúng với model trước 5.x.
 
 Chỉ đưa vào: `title` + `summary` (tối đa 300 ký tự). Không đưa full content để tiết kiệm token.
 
@@ -1044,7 +1048,7 @@ Trả lời CHỈ bằng JSON, không giải thích thêm:
 
 ## AI Analysis — ai_analyzer.py
 
-**Model:** `claude-sonnet-4-5` (mạnh hơn, dùng cho top ~5 bài/ngày)
+**Model:** `config.SONNET_MODEL` (mặc định `claude-sonnet-5-5`) — mạnh hơn, dùng cho top ~5 bài/ngày
 
 Đưa vào **tiêu đề + nguồn + full content** bài viết (issue #117 — bản cũ chỉ
 đưa `full_content` nên với summary RSS cụt, model mất luôn ngữ cảnh quan trọng

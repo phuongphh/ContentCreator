@@ -773,16 +773,29 @@ class TestRewriteStory(RewriterTestBase):
             first_call.kwargs["max_tokens"], drama_rewriter.config.DRAMA_REWRITER_MAX_TOKENS
         )
 
-    def test_sends_assistant_prefill_to_force_json(self):
-        # Issue #84: the request must seed the assistant turn with "{" so the
+    def test_sends_assistant_prefill_to_force_json_on_a_model_that_takes_it(self):
+        # Issue #84: the request seeds the assistant turn with "{" so the
         # model can only continue as a JSON object (no prose preamble).
-        with _mock_anthropic(_good_rewrite()) as p:
+        with _mock_anthropic(_good_rewrite()) as p, \
+             patch.object(drama_rewriter.config, "SONNET_MODEL", "claude-sonnet-4-5"):
             fake_client = p.return_value
             drama_rewriter.rewrite_story(self.story_id)
         msgs = fake_client.messages.create.call_args_list[0].kwargs["messages"]
         self.assertEqual(msgs[0]["role"], "user")
         self.assertEqual(msgs[-1]["role"], "assistant")
         self.assertEqual(msgs[-1]["content"], drama_rewriter._JSON_PREFILL)
+
+    def test_claude_5_5_request_ends_with_the_user_turn_and_no_thinking(self):
+        # Sonnet 5.5 returns HTTP 400 for a prefilled assistant turn, and thinks
+        # by default unless told between_tools (Anthropic migration guide).
+        with _mock_anthropic(_good_rewrite()) as p, \
+             patch.object(drama_rewriter.config, "SONNET_MODEL", "claude-sonnet-5-5"):
+            fake_client = p.return_value
+            result = drama_rewriter.rewrite_story(self.story_id)
+        kwargs = fake_client.messages.create.call_args_list[0].kwargs
+        self.assertEqual([m["role"] for m in kwargs["messages"]], ["user"])
+        self.assertEqual(kwargs["extra_body"], {"thinking": {"type": "between_tools"}})
+        self.assertIsNotNone(result)
 
     def test_reply_without_leading_brace_is_reconstructed(self):
         # A real prefilled call returns content WITHOUT the leading "{" (the API
