@@ -601,6 +601,44 @@ DRAMA_CONVERSATION_VOICES = {
     "A": TTS_VOICE_ID_DRAMA_GIRL,
     "B": TTS_VOICE_ID_DRAMA_BOY,
 }
+
+
+def _voice_list(name: str) -> list[str]:
+    """Comma-separated env list -> clean list (blank/unset -> [])."""
+    return [v.strip() for v in (os.getenv(name) or "").split(",") if v.strip()]
+
+
+# Voice assignment per gender mix (conversation/debate). Narrator is always the
+# default narrator voice; dialogue speakers take the default female/male voice,
+# plus a random pick from the extra list when both speakers share a gender.
+TTS_VOICE_ID_DRAMA_NARRATOR = (os.getenv("TTS_VOICE_ID_DRAMA_NARRATOR") or "").strip() or TTS_VOICE_ID_DRAMA or "preset_my_duyen"
+TTS_VOICE_ID_DRAMA_FEMALE = (os.getenv("TTS_VOICE_ID_DRAMA_FEMALE") or "").strip() or TTS_VOICE_ID_DRAMA_GIRL
+TTS_VOICE_ID_DRAMA_MALE = (os.getenv("TTS_VOICE_ID_DRAMA_MALE") or "").strip() or TTS_VOICE_ID_DRAMA_BOY
+TTS_VOICES_DRAMA_FEMALE_EXTRA = _voice_list("TTS_VOICES_DRAMA_FEMALE_EXTRA")
+TTS_VOICES_DRAMA_MALE_EXTRA = _voice_list("TTS_VOICES_DRAMA_MALE_EXTRA")
+
+
+def pick_dialogue_voices(genders, rng=None):
+    """(voice_A, voice_B) for two speakers by gender ('F'/'M'). Never raises.
+
+    F+M -> default female/male. Same gender -> default voice of that gender plus
+    one random extra (empty extra list -> default reused). Unknown gender falls
+    back to legacy A=female, B=male.
+    """
+    import random as _random
+    rng = rng or _random
+    g = [str(x or "").strip().upper()[:1] for x in (list(genders or []) + ["", ""])[:2]]
+    ga = g[0] if g[0] in ("F", "M") else "F"
+    gb = g[1] if g[1] in ("F", "M") else "M"
+    default = {"F": TTS_VOICE_ID_DRAMA_FEMALE, "M": TTS_VOICE_ID_DRAMA_MALE}
+    extra = {"F": TTS_VOICES_DRAMA_FEMALE_EXTRA, "M": TTS_VOICES_DRAMA_MALE_EXTRA}
+    if ga != gb:
+        return default[ga], default[gb]
+    pool = extra[ga]
+    second = rng.choice(pool) if pool else default[ga]
+    return default[ga], second
+
+
 DRAMA_DIALOGUE_FORMATS = ("conversation", "debate")
 DRAMA_DIALOGUE_MIN_TURNS = {"conversation": 6, "debate": 6}
 DRAMA_DIALOGUE_GAP_SECONDS = float(os.getenv("DRAMA_DIALOGUE_GAP_SECONDS", "0.4"))

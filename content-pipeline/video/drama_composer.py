@@ -192,12 +192,51 @@ def write_dialogue_srt(turns: list[dict], timeline: list[tuple[float, float]],
     return write_entries_srt(entries, srt_path)
 
 
-def voice_for_speaker(speaker: str, narrative_format: str | None = None) -> str | None:
+def narrator_voice() -> str:
+    """Default narrator voice (always, for conversation and debate)."""
+    return (getattr(config, "TTS_VOICE_ID_DRAMA_NARRATOR", "") or "").strip() or "preset_my_duyen"
+
+
+def _norm_gender(value) -> str | None:
+    g = str(value or "").strip().lower()
+    if g in ("f", "female", "nu", "nữ"):
+        return "F"
+    if g in ("m", "male", "nam"):
+        return "M"
+    return None
+
+
+def genders_from_turns(turns: list[dict]) -> dict[str, str] | None:
+    """speaker -> 'F'/'M' from optional per-turn 'gender'; None if absent."""
+    found = {}
+    for t in turns or []:
+        g = _norm_gender(t.get("gender"))
+        if g:
+            found.setdefault(str(t["speaker"]).upper(), g)
+    return found or None
+
+
+def resolve_dialogue_voices(genders: dict[str, str] | None) -> dict[str, str]:
+    """Resolve {A: voice, B: voice} once so a speaker keeps one voice."""
+    genders = genders or {}
+    va, vb = config.pick_dialogue_voices([genders.get("A"), genders.get("B")])
+    return {"A": va, "B": vb}
+
+
+def voice_for_speaker(speaker: str, narrative_format: str | None = None,
+                      voice_map: dict[str, str] | None = None) -> str | None:
     """Map a speaker slot to a TTS voice id via config voice profile map.
 
-    Only the conversation format uses the girl/boy voices; others keep the
-    existing dialogue voice map.
+    Narrator slot 'N' always uses the default narrator voice. A pre-resolved
+    `voice_map` (gender-based) takes precedence for dialogue speakers; without
+    it the legacy maps apply (narrative single-voice unchanged).
     """
+    if str(speaker).upper() == "N":
+        return narrator_voice()
+    if voice_map:
+        v = (voice_map.get(str(speaker).upper()) or "").strip()
+        if v:
+            return v
     voices = (config.DRAMA_CONVERSATION_VOICES
               if narrative_format == "conversation"
               else config.DRAMA_DIALOGUE_VOICES)
@@ -217,7 +256,8 @@ def _default_dialogue_synth(text: str, voice_id: str, path: str) -> bool:
 
 
 def validate_dialogue_voices(turns: list[dict],
-                             narrative_format: str | None = None) -> list[str]:
+                             narrative_format: str | None = None,
+                             voice_map: dict[str, str] | None = None) -> list[str]:
     """Issues: unknown speaker, blank voice, not exactly 2 distinct voices."""
     issues = []
     speakers = []
@@ -225,11 +265,11 @@ def validate_dialogue_voices(turns: list[dict],
         s = str(t["speaker"]).upper()
         if s not in speakers:
             speakers.append(s)
-        if voice_for_speaker(s, narrative_format) is None:
+        if voice_for_speaker(s, narrative_format, voice_map) is None:
             issues.append(f"no voice configured for speaker {s}")
     if len(speakers) != 2:
         issues.append(f"dialogue needs exactly 2 speakers, got {len(speakers)}")
-    voices = {voice_for_speaker(s, narrative_format) for s in speakers}
+    voices = {voice_for_speaker(s, narrative_format, voice_map) for s in speakers}
     if len(voices) < len(speakers):
         issues.append("speakers must use distinct voices")
     for a, b in zip(turns, turns[1:]):
@@ -240,7 +280,8 @@ def validate_dialogue_voices(turns: list[dict],
 
 
 def synthesize_dialogue(turns: list[dict], output_path: str,
-                        synth=None, narrative_format: str | None = None
+                        synth=None, narrative_format: str | None = None,
+                        genders: dict[str, str] | None = None
                         ) -> tuple[list[tuple[float, float]], str] | None:
     """Synthesize each turn with its speaker voice and stitch with silences.
 
@@ -248,7 +289,12 @@ def synthesize_dialogue(turns: list[dict], output_path: str,
     log + move story to needs_review, never render a video missing speech).
     `synth(text, voice_id, path) -> bool` is injectable.
     """
-    issues = validate_dialogue_voices(turns, narrative_format)
+    voice_map = None
+    if narrative_format in config.DRAMA_DIALOGUE_FORMATS:
+        g = genders if genders is not None else genders_from_turns(turns)
+        if g:
+            voice_map = resolve_dialogue_voices(g)
+    issues = validate_dialogue_voices(turns, narrative_format, voice_map)
     if issues:
         logger.error("Invalid dialogue voices: %s", issues)
         return None
@@ -257,7 +303,7 @@ def synthesize_dialogue(turns: list[dict], output_path: str,
     with tempfile.TemporaryDirectory() as tmp:
         paths, durations = [], []
         for i, turn in enumerate(turns):
-            voice = voice_for_speaker(turn["speaker"], narrative_format)
+            voice = voice_for_speaker(turn["speaker"], narrative_format, voice_map)
             p = os.path.join(tmp, f"turn_{i}.mp3")
             try:
                 ok = synth(turn["text"], voice, p)
