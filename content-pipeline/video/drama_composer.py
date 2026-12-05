@@ -192,6 +192,11 @@ def write_dialogue_srt(turns: list[dict], timeline: list[tuple[float, float]],
     return write_entries_srt(entries, srt_path)
 
 
+# Speaker slot for narrator passages (hook, reactions, commentary, CTA) in a
+# conversation/debate video. Never a character: no lower-third, own voice.
+NARRATOR_SPEAKER = "N"
+
+
 def narrator_voice() -> str:
     """Default narrator voice (always, for conversation and debate)."""
     return (getattr(config, "TTS_VOICE_ID_DRAMA_NARRATOR", "") or "").strip() or "preset_my_duyen"
@@ -199,9 +204,9 @@ def narrator_voice() -> str:
 
 def _norm_gender(value) -> str | None:
     g = str(value or "").strip().lower()
-    if g in ("f", "female", "nu", "nữ"):
+    if g in ("f", "female", "nu", "nữ", "woman", "girl"):
         return "F"
-    if g in ("m", "male", "nam"):
+    if g in ("m", "male", "nam", "man", "boy"):
         return "M"
     return None
 
@@ -231,7 +236,7 @@ def voice_for_speaker(speaker: str, narrative_format: str | None = None,
     `voice_map` (gender-based) takes precedence for dialogue speakers; without
     it the legacy maps apply (narrative single-voice unchanged).
     """
-    if str(speaker).upper() == "N":
+    if str(speaker).upper() == NARRATOR_SPEAKER:
         return narrator_voice()
     if voice_map:
         v = (voice_map.get(str(speaker).upper()) or "").strip()
@@ -257,22 +262,33 @@ def _default_dialogue_synth(text: str, voice_id: str, path: str) -> bool:
 
 def validate_dialogue_voices(turns: list[dict],
                              narrative_format: str | None = None,
-                             voice_map: dict[str, str] | None = None) -> list[str]:
-    """Issues: unknown speaker, blank voice, not exactly 2 distinct voices."""
+                             voice_map: dict[str, str] | None = None,
+                             allow_shared_voice: bool = False) -> list[str]:
+    """Issues: unknown speaker, blank voice, not exactly 2 distinct voices.
+
+    Narrator turns (speaker 'N', added by main_drama.build_narration for the
+    hook/reactions/commentary) are not characters: they don't count toward
+    the two speakers, the distinct-voice rule or the alternation rule.
+    `allow_shared_voice` lets two same-gender speakers reuse the default voice
+    when that gender's extra-voice list is empty (issue #184: config gaps
+    must never block a render).
+    """
     issues = []
     speakers = []
     for t in turns:
         s = str(t["speaker"]).upper()
-        if s not in speakers:
-            speakers.append(s)
         if voice_for_speaker(s, narrative_format, voice_map) is None:
             issues.append(f"no voice configured for speaker {s}")
+        if s != NARRATOR_SPEAKER and s not in speakers:
+            speakers.append(s)
     if len(speakers) != 2:
         issues.append(f"dialogue needs exactly 2 speakers, got {len(speakers)}")
     voices = {voice_for_speaker(s, narrative_format, voice_map) for s in speakers}
-    if len(voices) < len(speakers):
+    if len(voices) < len(speakers) and not allow_shared_voice:
         issues.append("speakers must use distinct voices")
-    for a, b in zip(turns, turns[1:]):
+    character_turns = [t for t in turns
+                       if str(t["speaker"]).upper() != NARRATOR_SPEAKER]
+    for a, b in zip(character_turns, character_turns[1:]):
         if a["speaker"] == b["speaker"]:
             issues.append("dialogue speakers must alternate")
             break
@@ -290,11 +306,21 @@ def synthesize_dialogue(turns: list[dict], output_path: str,
     `synth(text, voice_id, path) -> bool` is injectable.
     """
     voice_map = None
+    allow_shared = False
     if narrative_format in config.DRAMA_DIALOGUE_FORMATS:
         g = genders if genders is not None else genders_from_turns(turns)
         if g:
             voice_map = resolve_dialogue_voices(g)
-    issues = validate_dialogue_voices(turns, narrative_format, voice_map)
+            # Same gender + empty extra list -> default voice reused on
+            # purpose (issue #184); only that case may share one voice.
+            allow_shared = (g.get("A") is not None and g.get("A") == g.get("B")
+                            and voice_map["A"] == voice_map["B"])
+            if allow_shared:
+                logger.warning("Both speakers are %s and no extra voice is "
+                               "configured — reusing %s for both", g["A"],
+                               voice_map["A"])
+    issues = validate_dialogue_voices(turns, narrative_format, voice_map,
+                                      allow_shared_voice=allow_shared)
     if issues:
         logger.error("Invalid dialogue voices: %s", issues)
         return None
@@ -474,6 +500,8 @@ def _scene_speaker_intervals(turns, timeline, scene_start, scene_end):
     """Group clipped scene-relative speaking intervals by display name."""
     intervals = {}
     for turn, (start, end) in zip(turns, timeline):
+        if str(turn.get("speaker", "")).upper() == NARRATOR_SPEAKER:
+            continue  # narrator is not an on-screen character
         start, end = max(start, scene_start), min(end, scene_end)
         if start < end:
             intervals.setdefault(turn["display_name"], []).append(

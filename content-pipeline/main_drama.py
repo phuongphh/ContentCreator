@@ -120,8 +120,11 @@ def build_narration(rewrite: dict, dialogue: list[dict] | None = None) -> str:
     xử → góc nhìn người kể + CTA. Optional: story không có comment thì field rỗng
     và bị bỏ qua, nên narration của story cũ không đổi.
 
-    Với hội thoại, gắn phần mở/kết vào lượt đầu/cuối của hai giọng đã chọn
-    để TTS và subtitle dùng đúng các đoạn đã ghép.
+    Với hội thoại (conversation/debate), phần mở (hook) và phần kết
+    (reactions + commentary + CTA) là lời NGƯỜI DẪN CHUYỆN, không phải lời
+    nhân vật: chúng được chèn thành lượt riêng speaker "N" ở đầu/cuối
+    `dialogue` (sửa tại chỗ) để TTS đọc bằng giọng người dẫn chuyện
+    (`TTS_VOICE_ID_DRAMA_NARRATOR`, issue #184) và phụ đề vẫn khớp từng lượt.
 
     Mỗi phần được gỡ artifact phi-giọng-đọc (delimiter/markdown lọt từ LLM)
     TRƯỚC khi ghép: narration này vừa là input TTS vừa được lưu làm
@@ -157,9 +160,14 @@ def build_narration(rewrite: dict, dialogue: list[dict] | None = None) -> str:
     narration = ensure_subscribe_cta(text, config.DRAMA_SUBSCRIBE_CTA,
                                      extra_markers=("follow",))
     if dialogue:
-        dialogue[0]["text"] = "\n\n".join(intro + [dialogue[0]["text"]])
-        dialogue[-1]["text"] = ("\n\n".join([dialogue[-1]["text"]] + outro)
-                                + narration[len(text):])
+        from video.drama_composer import NARRATOR_SPEAKER
+        closing = ("\n\n".join(outro) + narration[len(text):]).strip()
+        if intro:
+            dialogue.insert(0, {"speaker": NARRATOR_SPEAKER, "display_name": "",
+                                "text": "\n\n".join(intro)})
+        if closing:
+            dialogue.append({"speaker": NARRATOR_SPEAKER, "display_name": "",
+                             "text": closing})
     return narration
 
 

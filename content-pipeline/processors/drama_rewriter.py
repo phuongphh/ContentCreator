@@ -203,6 +203,8 @@ def validate_rewrite_verdict(result: dict) -> tuple[list[str], list[str]]:
     script = result["script"]
     dialogue = parse_dialogue(result)
     issues.extend(dialogue_issues(result, dialogue))
+    if "dialogue" in result:
+        issues.extend(dialogue_gender_issues(dialogue))
     if dialogue:
         script = " ".join(turn["text"] for turn in dialogue)
     blocking, soft = _script_length_verdict(len(script.split()))
@@ -248,11 +250,23 @@ def validate_rewrite_verdict(result: dict) -> tuple[list[str], list[str]]:
     return issues, notes
 
 
+def normalize_gender(value) -> str | None:
+    """Map a free-form gender label to 'F'/'M' (None when unknown/missing)."""
+    g = str(value or "").strip().lower()
+    if g in ("f", "female", "nu", "nữ", "woman", "girl"):
+        return "F"
+    if g in ("m", "male", "nam", "man", "boy"):
+        return "M"
+    return None
+
+
 def parse_dialogue(result: dict) -> list[dict] | None:
-    """Return normalized dialogue turns [{speaker, display_name, text}] or None.
+    """Return normalized dialogue turns [{speaker, display_name, text[, gender]}] or None.
 
     Backward compatible: stories without a `dialogue` field return None.
-    Invalid turns (missing fields) are dropped.
+    Invalid turns (missing fields) are dropped. The optional per-turn `gender`
+    (issue #184) is kept as 'F'/'M' so voice selection can follow the gender
+    mix of the two characters; old stories without it simply omit the key.
     """
     raw = result.get("dialogue") if isinstance(result, dict) else None
     if not isinstance(raw, list):
@@ -268,8 +282,35 @@ def parse_dialogue(result: dict) -> list[dict] | None:
         speaker = speaker.upper()
         text = strip_nonspeech_artifacts(text)
         if speaker and name and text:
-            turns.append({"speaker": speaker, "display_name": name, "text": text})
+            turn = {"speaker": speaker, "display_name": name, "text": text}
+            gender = normalize_gender(t.get("gender"))
+            if gender:
+                turn["gender"] = gender
+            turns.append(turn)
     return turns or None
+
+
+def dialogue_gender_issues(turns: list[dict] | None) -> list[str]:
+    """Blocking issues for NEW rewrites: every speaker needs one gender (F/M).
+
+    Voice assignment (issue #184) picks voices from the gender mix, so a fresh
+    dialogue must state each character's gender. Only the rewrite gate calls
+    this; the render path still accepts older stories without gender (they
+    keep the legacy A=female/B=male voices).
+    """
+    if not turns:
+        return []
+    issues = []
+    by_speaker: dict[str, set] = {}
+    for t in turns:
+        by_speaker.setdefault(t["speaker"], set()).add(t.get("gender"))
+    for speaker in sorted(by_speaker):
+        genders = by_speaker[speaker]
+        if None in genders:
+            issues.append(f"dialogue speaker {speaker} is missing gender (nam/nữ)")
+        elif len(genders) > 1:
+            issues.append(f"dialogue speaker {speaker} has inconsistent gender")
+    return issues
 
 
 def validate_dialogue(turns: list[dict] | None, fmt: str = "conversation") -> list[str]:

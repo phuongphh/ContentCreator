@@ -48,6 +48,7 @@ def _dialogue_case() -> dict:
         turns.append({
             "speaker": who,
             "display_name": "Lan" if who == "A" else "Minh",
+            "gender": "nữ" if who == "A" else "nam",
             "text": _script(40),
         })
     data["dialogue"] = turns

@@ -72,5 +72,87 @@ class VoiceAssignmentTest(unittest.TestCase):
         self.assertEqual(dc.voice_for_speaker("A", "conversation"), "Mai Anh")
 
 
+def _turns(genders, n=6):
+    return [{"speaker": "AB"[i % 2], "display_name": ("Lan", "Hoa")[i % 2],
+             "gender": genders[i % 2], "text": f"câu {i}"} for i in range(n)]
+
+
+class SameGenderFallbackSynthesisTest(unittest.TestCase):
+    """Codex P2 on PR #186: empty extra list must not block a same-gender render."""
+
+    def tearDown(self):
+        _cfg()
+
+    def test_two_females_without_extra_voices_still_synthesize(self):
+        _cfg({"TTS_VOICE_ID_DRAMA_FEMALE": "F0"})
+        from video import drama_composer as dc
+        calls = []
+
+        def synth(text, voice, path):
+            calls.append(voice)
+            return False  # stop at the first TTS call; reaching it = validated
+
+        result = dc.synthesize_dialogue(_turns(["F", "F"]), "/tmp/out.mp3",
+                                        synth=synth, narrative_format="debate")
+        self.assertIsNone(result)  # only because synth returned False
+        self.assertEqual(calls, ["F0"])
+
+    def test_shared_voice_only_allowed_for_that_fallback(self):
+        _cfg()
+        from video import drama_composer as dc
+        same = {"A": "X", "B": "X"}
+        turns = _turns(["F", "M"])
+        self.assertIn("speakers must use distinct voices",
+                      dc.validate_dialogue_voices(turns, "conversation", same))
+        self.assertEqual(
+            dc.validate_dialogue_voices(turns, "conversation", same,
+                                        allow_shared_voice=True), [])
+
+
+class NarratorTurnsTest(unittest.TestCase):
+    """Codex P2 on PR #186: hook/commentary/CTA are read by the narrator voice."""
+
+    def tearDown(self):
+        _cfg()
+
+    def test_build_narration_adds_narrator_turns_around_dialogue(self):
+        _cfg({"TTS_VOICE_ID_DRAMA_NARRATOR": "NARR"})
+        import main_drama
+        from video import drama_composer as dc
+        dialogue = _turns(["F", "M"])
+        narration = main_drama.build_narration({
+            "hook": "Một bí mật làm cả nhà rối tung.",
+            "vn_commentary": "Bạn sẽ làm gì? Follow để nghe chuyện đời mỗi ngày.",
+        }, dialogue)
+        self.assertEqual([t["speaker"] for t in dialogue],
+                         ["N"] + ["A", "B"] * 3 + ["N"])
+        self.assertEqual(dialogue[0]["text"], "Một bí mật làm cả nhà rối tung.")
+        self.assertIn("Follow", dialogue[-1]["text"])
+        self.assertEqual(dialogue[1]["text"], "câu 0")  # character lines untouched
+        # Every word spoken by TTS is in the stored narration (subtitles match).
+        for t in dialogue:
+            self.assertIn(t["text"], narration)
+        self.assertEqual(dc.voice_for_speaker("N", "conversation"), "NARR")
+        self.assertEqual(dc.validate_dialogue_voices(
+            dialogue, "conversation", dc.resolve_dialogue_voices({"A": "F", "B": "M"})), [])
+
+    def test_cta_only_closing_still_goes_to_narrator(self):
+        _cfg()
+        import main_drama
+        dialogue = _turns(["M", "M"])
+        main_drama.build_narration({}, dialogue)
+        self.assertEqual(dialogue[0]["speaker"], "A")  # no hook -> no intro turn
+        self.assertEqual(dialogue[-1]["speaker"], "N")
+        self.assertEqual(dialogue[-1]["text"],
+                         main_drama.config.DRAMA_SUBSCRIBE_CTA.strip())
+
+    def test_narrator_has_no_lower_third(self):
+        from video import drama_composer as dc
+        turns = [{"speaker": "N", "display_name": "", "text": "x"},
+                 {"speaker": "A", "display_name": "Lan", "text": "y"}]
+        intervals = dc._scene_speaker_intervals(turns, [(0, 1), (1, 2)], 0, 2)
+        self.assertEqual(list(intervals), ["Lan"])
+
+
 if __name__ == "__main__":
     unittest.main()
