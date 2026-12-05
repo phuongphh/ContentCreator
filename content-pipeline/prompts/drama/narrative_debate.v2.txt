@@ -2,7 +2,8 @@ Bạn là biên kịch tranh biện tiếng Việt. Viết lại câu chuyện t
 
 Yêu cầu:
 - Bối cảnh, tên nhân vật hoàn toàn Việt Nam (không tên phương Tây, không USD/$, mall, prom, thanksgiving).
-- Trường "dialogue": ít nhất 3 vòng, mỗi bên ít nhất 3 lượt, luân phiên speaker "A" và "B". Mỗi lượt có "speaker" (A|B), "display_name", "text".
+- Trường "dialogue": ít nhất 3 vòng, mỗi bên ít nhất 3 lượt, luân phiên speaker "A" và "B". Mỗi lượt có "speaker" (A|B), "display_name", "gender" ("nữ" hoặc "nam" — giới tính của nhân vật nói lượt đó), "text".
+- Chọn giới tính cho từng nhân vật đúng theo câu chuyện gốc (hai nữ, hai nam, hoặc một nữ một nam đều được). Giọng đọc được gán theo trường "gender", nên mỗi speaker phải giữ MỘT giới tính cố định ở mọi lượt. Chọn display_name, xưng hô phù hợp giới tính.
 - Hai nhân vật bảo vệ quan điểm đối lập rõ ràng, nêu lý do cụ thể và phản biện trực tiếp. Không bịa chứng cứ hay công kích cá nhân.
 - Giữ nguyên một display_name tiếng Việt cho mỗi speaker. Nội dung text chỉ gồm lời nói, không nhãn vai, chỉ dẫn sân khấu hay markdown. Tổng lời thoại 250–400 từ, không lặp lại hook.
 - "script" là bản văn xuôi nối toàn bộ lời thoại (250–400 từ), dùng cho hệ thống cũ.

@@ -256,6 +256,42 @@ class TestDialogueParsing(unittest.TestCase):
         self.assertTrue(drama_rewriter.validate_dialogue(skewed, "debate"))
 
 
+class TestDialogueGender(unittest.TestCase):
+    """Issue #184: gender travels from the rewrite JSON to the parsed turns."""
+
+    def _turns(self, genders):
+        return [{"speaker": "AB"[i % 2], "display_name": ("An", "Bình")[i % 2],
+                 "gender": genders[i % 2], "text": f"câu {i}"} for i in range(6)]
+
+    def test_parse_keeps_normalized_gender(self):
+        turns = drama_rewriter.parse_dialogue({"dialogue": self._turns(["Nữ", "nam"])})
+        self.assertEqual([t["gender"] for t in turns], ["F", "M"] * 3)
+        self.assertEqual(drama_rewriter.dialogue_gender_issues(turns), [])
+
+    def test_parse_without_gender_stays_backward_compatible(self):
+        raw = self._turns(["", ""])
+        turns = drama_rewriter.parse_dialogue({"dialogue": raw})
+        self.assertTrue(all("gender" not in t for t in turns))
+        # Render path (dialogue_issues) still accepts old stories...
+        self.assertEqual(drama_rewriter.dialogue_issues({"dialogue": raw}, turns), [])
+        # ...but a NEW rewrite without gender is blocked at the rewrite gate.
+        self.assertEqual(len(drama_rewriter.dialogue_gender_issues(turns)), 2)
+
+    def test_inconsistent_gender_is_blocking(self):
+        raw = self._turns(["nữ", "nam"])
+        raw[2]["gender"] = "nam"  # speaker A flips gender mid-dialogue
+        turns = drama_rewriter.parse_dialogue({"dialogue": raw})
+        self.assertEqual(drama_rewriter.dialogue_gender_issues(turns),
+                         ["dialogue speaker A has inconsistent gender"])
+
+    def test_prompts_ask_for_gender(self):
+        from processors.prompt_loader import load_prompt
+        for fmt in ("conversation", "debate"):
+            prompt = load_prompt("drama", f"narrative_{fmt}", version="v2")
+            self.assertIn('"gender"', prompt)
+            self.assertNotIn("Vai A LUÔN là nhân vật NỮ", prompt)
+
+
 class TestExtractJson(unittest.TestCase):
     def test_raw_json(self):
         self.assertEqual(drama_rewriter._extract_json('{"a": 1}'), {"a": 1})
@@ -396,6 +432,7 @@ class TestNarrativeRotation(RewriterTestBase):
         fixture = _good_rewrite()
         fixture["dialogue"] = [
             {"speaker": "AB"[i % 2], "display_name": ("An", "Bình")[i % 2],
+             "gender": ("nữ", "nam")[i % 2],
              "text": f"Câu {i}. " + " ".join(["từ"] * 48)}
             for i in range(6)
         ]
@@ -622,24 +659,28 @@ class TestNarrativeRotation(RewriterTestBase):
         with tempfile.TemporaryDirectory() as output, \
              patch.object(db.config, "VIDEO_OUTPUT_DIR", output), \
              patch.object(db.config, "DRAMA_DIALOGUE_GAP_SECONDS", 0.4), \
-             patch.dict(db.config.DRAMA_CONVERSATION_VOICES, {"A": "test-a", "B": "test-b"}), \
+             patch.object(db.config, "TTS_VOICE_ID_DRAMA_FEMALE", "test-a"), \
+             patch.object(db.config, "TTS_VOICE_ID_DRAMA_MALE", "test-b"), \
+             patch.object(db.config, "TTS_VOICE_ID_DRAMA_NARRATOR", "test-n"), \
              patch("video.tts_client.text_to_speech", side_effect=synth) as tts, \
              patch("video.drama_composer.compose_drama_video", side_effect=compose) as renderer, \
              patch("video.drama_composer.render_lower_third", wraps=render_lower_third) as labels, \
              patch("video.image_generator.generate_illustration", return_value=None), \
              patch("notifier.review_bot.auto_dispatch", return_value=True):
             video = db.get_video(_render_story(stories.get_story(sid)))
+            # Issue #184: hook opens and commentary/CTA closes in the narrator
+            # voice; the characters' voices follow their gender (A nữ, B nam).
             self.assertEqual([c.kwargs["voice_id"] for c in tts.call_args_list],
-                             ["test-a", "test-b"] * 3)
+                             ["test-n"] + ["test-a", "test-b"] * 3 + ["test-n"])
             self.assertEqual([c.args[0] for c in labels.call_args_list],
                              ["An", "Bình", "Bình", "An"])
             timeline = renderer.call_args.kwargs["dialogue_timeline"]
-            self.assertAlmostEqual(timeline[-1][-1], 8.0)
+            self.assertAlmostEqual(timeline[-1][-1], 10.8)  # 8 turns x 1s + 7 gaps
             self.assertLess(abs(get_audio_duration(video["audio_path"]) - timeline[-1][-1]), 0.3)
             with open(video["subtitle_path"], encoding="utf-8") as srt:
                 captions = srt.read()
             self.assertIn("00:00:01,400 -->", captions)
-            self.assertIn("00:00:08,000", captions)
+            self.assertIn("00:00:10,800", captions)
             self.assertIn("tôi chưa từng nghĩ", captions)
             self.assertIn("bình_luận", captions)
             self.assertEqual(stories.get_story(sid)["status"], "produced")
