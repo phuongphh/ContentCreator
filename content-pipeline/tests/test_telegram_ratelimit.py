@@ -204,8 +204,11 @@ class TestFailedPollPacing(_TelegramTest):
 
     def test_a_poll_that_already_took_long_is_not_slowed_further(self):
         """Long-poll timeout (~35s) đã tự giãn: không ngủ bù thêm."""
-        clock = iter([1000.0, 1035.0])
-        with patch.object(tb.time, "time", side_effect=lambda: next(clock)):
+        # Chỉ lần đọc ĐẦU là "trước khi poll"; mọi lần sau (kể cả logging, vốn
+        # dùng chung module time) đều là 35 giây sau.
+        reads = []
+        with patch.object(tb.time, "time",
+                          side_effect=lambda: reads.append(1) or (1000.0 if len(reads) == 1 else 1035.0)):
             self.assertEqual(self._poll(TimeoutError("read operation timed out")), [])
 
     def test_conflict_keeps_its_own_backoff_only(self):
