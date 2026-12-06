@@ -49,6 +49,10 @@ _BOT_LOCK_FILE = os.path.join(os.path.dirname(__file__), ".bot.pid")
 _CONFLICT_HEAL_ATTEMPTS = 3
 _CONFLICT_BACKOFF_MAX = 60
 _conflict_streak = 0
+# Số lần poll hỏng liên tiếp KHÔNG phải 409 (mất mạng, DNS, 5xx…) — xem
+# _pace_failed_poll.
+_poll_fail_streak = 0
+_POLL_FAIL_BACKOFF_MAX = 60
 
 
 # --- Public API ---
@@ -1297,6 +1301,30 @@ def _download_file(file_id: str) -> str | None:
         return None
 
 
+def _pace_failed_poll(elapsed: float) -> None:
+    """Giãn nhịp sau một lần getUpdates hỏng để vòng lặp bot không quay tít.
+
+    Root cause log phình (06/12): khi mất mạng/DNS, urlopen lỗi NGAY (vài ms),
+    `_api_call` trả None, `_get_updates` trả [] — y hệt "không có tin mới" — nên
+    `run_bot` coi là thành công, reset bộ đếm lỗi và poll lại tức thì: ~9.400
+    dòng log trong 5 giây. Backoff của `run_bot` chỉ chạy khi có exception, mà
+    đường này không raise.
+
+    Mỗi lần poll hỏng phải chiếm ít nhất 1→2→4→…→60s tính cả thời gian call đã
+    tốn: lỗi tức thì thì ngủ bù, còn long-poll timeout (~35s) vốn đã tự giãn nên
+    gần như không ngủ thêm. Poll thành công reset về 1s.
+    """
+    global _poll_fail_streak
+    _poll_fail_streak += 1
+    floor = min(2 ** (_poll_fail_streak - 1), _POLL_FAIL_BACKOFF_MAX)
+    wait = floor - max(elapsed, 0.0)
+    if wait > 0:
+        if _poll_fail_streak in (1, 5) or _poll_fail_streak % 20 == 0:
+            logger.warning("getUpdates hỏng %d lần liên tiếp — giãn nhịp %ds",
+                           _poll_fail_streak, floor)
+        time.sleep(wait)
+
+
 def _get_updates(timeout: int = 30) -> list[dict]:
     """Get new updates from Telegram using long-polling.
 
@@ -1340,15 +1368,20 @@ def _get_updates(timeout: int = 30) -> list[dict]:
     # long-poll lỗi chỉ cần poll lại ngay. 429 vẫn được _api_call tự lùi theo
     # retry_after. honor_penalty=False: cửa sổ phạt của sendMessage không được
     # phép làm bot ĐIẾC với lệnh người dùng.
+    global _conflict_streak, _poll_fail_streak
+    conflicts_before = _conflict_streak
+    started = time.time()
     updates = _api_call(
         "getUpdates", timeout=timeout + 5, retries=0, honor_penalty=False,
         on_http_error=_on_error,
         params={"timeout": timeout, "offset": offset},
     )
     if updates is None:
+        if _conflict_streak == conflicts_before:   # 409 đã tự ngủ trong _on_error
+            _pace_failed_poll(time.time() - started)
         return []
-    global _conflict_streak
     _conflict_streak = 0    # poll thành công → hết xung đột, trả lại nhịp 5s
+    _poll_fail_streak = 0
     if not updates:
         return []
 

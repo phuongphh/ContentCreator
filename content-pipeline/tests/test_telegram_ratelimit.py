@@ -174,6 +174,46 @@ class TestConflictBackoff(_TelegramTest):
         self.assertEqual(self._poll_409()[1], 5)
 
 
+class TestFailedPollPacing(_TelegramTest):
+    """06/12: mất DNS → getUpdates lỗi tức thì, trả [] như "không có tin" →
+    run_bot poll lại ngay: ~9.400 dòng log trong 5 giây."""
+
+    def setUp(self):
+        super().setUp()
+        tb._poll_fail_streak = 0
+        self.addCleanup(setattr, tb, "_poll_fail_streak", 0)
+
+    def _poll(self, effect):
+        with patch.object(tb.os.path, "exists", return_value=False), \
+             patch.object(tb, "urlopen", side_effect=effect), \
+             patch.object(tb.time, "sleep") as slept:
+            self.assertEqual(tb._get_updates(timeout=0), [])
+        return [round(c.args[0]) for c in slept.call_args_list]
+
+    def test_instant_network_failures_back_off_instead_of_spinning(self):
+        from urllib.error import URLError
+        waits = [self._poll(URLError("nodename nor servname provided"))[-1] for _ in range(8)]
+        self.assertEqual(waits, [1, 2, 4, 8, 16, 32, 60, 60])
+
+    def test_a_good_poll_resets_the_pace_and_does_not_sleep(self):
+        from urllib.error import URLError
+        self._poll(URLError("down"))
+        self._poll(URLError("down"))
+        self.assertEqual(self._poll([_ok_response("[]")]), [])
+        self.assertEqual(self._poll(URLError("down")), [1])
+
+    def test_a_poll_that_already_took_long_is_not_slowed_further(self):
+        """Long-poll timeout (~35s) đã tự giãn: không ngủ bù thêm."""
+        clock = iter([1000.0, 1035.0])
+        with patch.object(tb.time, "time", side_effect=lambda: next(clock)):
+            self.assertEqual(self._poll(TimeoutError("read operation timed out")), [])
+
+    def test_conflict_keeps_its_own_backoff_only(self):
+        with patch.object(tb, "_delete_webhook"):
+            self.assertEqual(self._poll(_http_error(409, "Conflict")), [5])
+        self.assertEqual(tb._poll_fail_streak, 0)
+
+
 class TestNoDuplicateSideEffects(_TelegramTest):
     def test_video_upload_not_retried_on_network_error(self):
         """sendVideo timeout: không rõ file ~50MB đã tới hay chưa → KHÔNG gửi
@@ -206,6 +246,7 @@ class TestLogHygiene(_TelegramTest):
         """Nhiễu long-poll bình thường không được tích rác ERROR (issue #107)."""
         with patch.object(tb.os.path, "exists", return_value=False), \
              patch.object(tb, "urlopen", side_effect=TimeoutError("read operation timed out")), \
+             patch.object(tb.time, "sleep"), \
              patch.object(tb.logger, "error") as error, \
              patch.object(tb.logger, "warning") as warning:
             self.assertEqual(tb._get_updates(timeout=0), [])
