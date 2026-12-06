@@ -627,6 +627,13 @@ cũ/`needs_review` — không còn chặn video mới, xem `review_bot.py` bên 
   `getUpdates` vẫn WARNING (giữ #107) còn timeout của một tin nhắn là ERROR.
   `send_publish_notification` trả bool → `post_scheduler` ghi rõ "video đã lên
   sóng nhưng không báo được" kèm link thay vì một dòng "Telegram send failed".
+  **Poll hỏng không được quay tít (06/12).** Khi mất mạng/DNS, `urlopen` lỗi
+  ngay, `_get_updates` trả `[]` y như "không có tin mới" nên `run_bot` poll lại
+  tức thì — ~9.400 dòng log trong 5 giây (backoff của `run_bot` chỉ chạy khi có
+  exception, mà đường này không raise). `_pace_failed_poll` buộc mỗi lần poll
+  hỏng chiếm ít nhất 1→2→4→…→60s tính cả thời gian call đã tốn (long-poll
+  timeout ~35s vốn tự giãn nên không ngủ thêm); poll thành công reset. 409 giữ
+  backoff riêng của nó.
   Cùng issue, **409 dai dẳng thôi nã API**: `deleteWebhook` chỉ chữa được
   nguyên nhân "webhook tồn đọng", 409 tiếp diễn nghĩa là instance getUpdates
   KHÁC đang giữ kết nối — nên chỉ tự chữa `_CONFLICT_HEAL_ATTEMPTS`=3 lần rồi
