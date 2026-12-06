@@ -46,6 +46,26 @@ def state_path(name, production_path):
     return str(root/name)
 
 
+def data_path(name, default):
+    """Where Production keeps bulk data: under CONTENT_DATA_DIR when set, else in the source tree.
+
+    Rendered video, the TikTok queue and download caches grow without bound, while the Mac's
+    internal disk is small. Fleet allots one folder per project on the data volume
+    (`fleet data-dir ContentCreator production-macmini`) and the host puts that path in `.env`.
+    The folder itself is never created here: when the external disk is away the path is
+    missing, and stopping is better than quietly filling the internal disk and splitting the
+    data across two places. Dev keeps its own roots (`state_path`).
+    """
+    value = os.environ.get('CONTENT_DATA_DIR', '').strip()
+    if DEVELOPMENT or not value:
+        return default
+    root = Path(value)
+    if not root.is_absolute() or root.is_symlink() or not root.is_dir() or root.resolve() != root:
+        raise ValueError('CONTENT_DATA_DIR is not available: an existing absolute non-symlink '
+                         'folder is required (is the data volume mounted?)')
+    return str(root/name)
+
+
 def assert_publishing_allowed():
     if DEVELOPMENT:
         raise RuntimeError('Publishing is disabled in ContentCreator Dev')

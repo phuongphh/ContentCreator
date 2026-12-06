@@ -25,6 +25,7 @@ from urllib.request import Request, urlopen
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import config
+from runtime_mode import data_path
 
 logger = logging.getLogger(__name__)
 
@@ -46,10 +47,10 @@ SEARCH_QUERIES = [
     "minimal abstract loop",
 ]
 
-CACHE_DIR = os.path.join(os.path.dirname(__file__), "assets", "backgrounds", "cache")
+CACHE_DIR = data_path("cache/backgrounds", os.path.join(os.path.dirname(__file__), "assets", "backgrounds", "cache"))
 # Still-photo cache (drama scene fallback — see get_photos). Separate from the
 # video cache so orientation-suffix scans over *.mp4 never see photo files.
-PHOTO_CACHE_DIR = os.path.join(os.path.dirname(__file__), "assets", "backgrounds", "photo_cache")
+PHOTO_CACHE_DIR = data_path("cache/photos", os.path.join(os.path.dirname(__file__), "assets", "backgrounds", "photo_cache"))
 
 # Tracks the last FATAL Pexels API error so callers stop retrying:
 #   "auth"    — HTTP 401/403: key rejected for real
