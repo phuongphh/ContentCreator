@@ -28,11 +28,12 @@ from urllib.request import Request, urlopen
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import config
+from runtime_mode import data_path
 
 logger = logging.getLogger(__name__)
 
 REPLICATE_API_BASE = "https://api.replicate.com/v1"
-CACHE_DIR = os.path.join(os.path.dirname(__file__), "assets", "illustrations", "cache")
+CACHE_DIR = data_path("cache/illustrations", os.path.join(os.path.dirname(__file__), "assets", "illustrations", "cache"))
 
 POLL_INTERVAL_SECONDS = 2
 POLL_TIMEOUT_SECONDS = 90

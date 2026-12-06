@@ -1393,6 +1393,30 @@ mà vẫn dùng nguồn Pexels miễn phí:
 
 ---
 
+## Thư mục dữ liệu lớn — `CONTENT_DATA_DIR` (lưu trữ hai tầng của Fleet)
+
+Code, DB (`storage/content.db`), token và asset tĩnh (`video/assets/` nhạc, font, nền
+mặc định) ở trong thư mục code trên ổ trong. Dữ liệu **lớn và tăng dần** đi theo
+`CONTENT_DATA_DIR` khi biến này được đặt ở Production (`runtime_mode.data_path`):
+`output/` (video/audio/phụ đề render), `queue_tiktok/`, `hf_csv_cache/`,
+`cache/backgrounds`, `cache/photos`, `cache/illustrations`. Để trống = mọi thứ ở chỗ cũ.
+Dev không đổi (vẫn `CONTENT_STATE_DIR`).
+
+- Thư mục do Fleet cấp trên ổ dữ liệu (`fleet data-dir ContentCreator production-macmini`);
+  code KHÔNG tự tạo nó. Ổ ngoài chưa gắn → thư mục không tồn tại → `config` raise
+  `CONTENT_DATA_DIR is not available` ngay lúc import. Dừng rõ ràng tốt hơn âm thầm ghi
+  vào ổ trong rồi tách dữ liệu làm hai nơi (Fleet báo riêng việc ổ dữ liệu vắng mặt).
+- `videos.*_path` lưu đường dẫn tuyệt đối → sau khi dời dữ liệu chạy
+  `python -m storage.relocate_paths --from <cũ> --to <mới> [--apply]` (chỉ sửa chuỗi trong
+  DB, chỉ đổi dòng mà file đã có ở chỗ mới).
+- Module mới sinh dữ liệu lớn: khai đường dẫn qua `data_path("<tên>", <mặc định trong code>)`,
+  không ghi thẳng vào thư mục code.
+- macOS: tiến trình Python nền (và ffmpeg nó gọi) ghi được ổ ngoài, nhưng launchd không mở
+  được log/`WorkingDirectory` đặt ở đó và script shell không chạy trực tiếp từ đó — nên
+  wrapper, log và code luôn ở ổ trong (đúng thiết kế launchd hiện tại).
+
+---
+
 ## Nguyên tắc khi viết code
 
 - Dùng Python 3.10+

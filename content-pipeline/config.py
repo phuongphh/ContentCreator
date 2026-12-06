@@ -1,7 +1,7 @@
 import os
 from dotenv import load_dotenv
 
-from runtime_mode import DEVELOPMENT, state_path
+from runtime_mode import DEVELOPMENT, data_path, state_path
 
 if not DEVELOPMENT:
     load_dotenv(override=True)
@@ -234,7 +234,9 @@ REPLICATE_API_TOKEN = os.getenv("REPLICATE_API_TOKEN", "")
 REPLICATE_MODEL_VERSION = os.getenv("REPLICATE_MODEL_VERSION", "")
 
 # Video output
-VIDEO_OUTPUT_DIR = state_path('output', os.path.join(os.path.dirname(__file__), "output"))
+# Bulk data follows CONTENT_DATA_DIR in Production (see runtime_mode.data_path); DB rows keep
+# absolute paths, so after changing it run `python -m storage.relocate_paths`.
+VIDEO_OUTPUT_DIR = state_path('output', data_path('output', os.path.join(os.path.dirname(__file__), "output")))
 BG_VIDEO_LANDSCAPE = os.path.join(os.path.dirname(__file__), "video", "assets", "backgrounds", "landscape.mp4")
 BG_VIDEO_PORTRAIT = os.path.join(os.path.dirname(__file__), "video", "assets", "backgrounds", "portrait.mp4")
 SUBTITLE_FONT = os.path.join(os.path.dirname(__file__), "video", "assets", "fonts", "NotoSans-Bold.ttf")
@@ -310,7 +312,7 @@ def reschedule_max_age_days(track: str) -> int:
 
 
 # Thư mục queue cho TikTok upload tay (publisher/tiktok_manual.py).
-TIKTOK_QUEUE_DIR = state_path('queue_tiktok', os.path.join(os.path.dirname(__file__), "queue_tiktok"))
+TIKTOK_QUEUE_DIR = state_path('queue_tiktok', data_path('queue_tiktok', os.path.join(os.path.dirname(__file__), "queue_tiktok")))
 # Health endpoint (webui/health.py) — chỉ bind 127.0.0.1.
 HEALTH_PORT = int(os.getenv("HEALTH_PORT", "8686"))
 
@@ -832,7 +834,7 @@ HF_CSV_FALLBACK_ENABLED = os.getenv("HF_CSV_FALLBACK_ENABLED", "1") == "1"
 # "cleaned_dataset.csv") to skip discovery or pick among multiple CSVs.
 HF_DRAMA_CSV_FILE = os.getenv("HF_DRAMA_CSV_FILE", "")
 HF_CSV_CACHE_DIR = os.getenv(
-    "HF_CSV_CACHE_DIR", os.path.join(os.path.dirname(__file__), "data", "hf_csv_cache")
+    "HF_CSV_CACHE_DIR", data_path("hf_csv_cache", os.path.join(os.path.dirname(__file__), "data", "hf_csv_cache"))
 )
 # Guard against filling the disk with a runaway/hostile download (the AITA dump is
 # ~680MB; 2GB leaves headroom). Streaming download aborts past this.
