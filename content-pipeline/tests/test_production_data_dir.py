@@ -121,6 +121,16 @@ class RelocatePathsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 relocate_paths.relocate(str(self.old), str(self.old))
 
+    def test_the_command_line_runs_and_only_reports_without_apply(self):
+        import config
+        from storage import relocate_paths
+
+        with patch.object(config, 'DB_PATH', str(self.db)):
+            before = self.paths()
+            stats = relocate_paths.main(['--from', str(self.old), '--to', str(self.new)])
+            self.assertEqual(stats['changed'], 2)
+            self.assertEqual(self.paths(), before)
+
 
 if __name__ == '__main__':
     unittest.main()

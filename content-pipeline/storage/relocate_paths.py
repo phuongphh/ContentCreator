@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """
 Đổi tiền tố đường dẫn file đã lưu trong DB sau khi dời thư mục dữ liệu.
 
@@ -15,6 +13,8 @@ chạy trước khi chép xong không làm hỏng dòng nào.
 
 Chạy: python -m storage.relocate_paths --from <thư mục cũ> --to <thư mục mới> [--apply]
 """
+
+from __future__ import annotations
 
 import argparse
 import logging
