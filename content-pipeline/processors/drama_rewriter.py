@@ -24,7 +24,7 @@ import claude_compat
 import config
 from processors.prompt_loader import load_prompt, render
 from processors.ai_usage import log_token_usage
-from storage.stories import get_pending, get_by_status, update_status, get_story
+from storage.stories import get_pending, get_by_status, get_ranked, update_status, get_story
 from storage.drama_narratives import select_narrative, save_narrative
 from video.text_preprocessor import strip_nonspeech_artifacts
 
@@ -712,9 +712,9 @@ class RewriteCounts(NamedTuple):
 def rewrite_all_scored_detailed(limit: int = 10) -> RewriteCounts:
     """Count parser results separately from saved review outcomes."""
     candidates = [
-        s for s in get_pending(limit=limit, track="drama")
-        if s.get("rubric_score") is not None and not s.get("rewritten_content")
-    ]
+        s for s in get_ranked("pending", "drama")
+        if s.get("quality_score") is not None and not s.get("rewritten_content")
+    ][:limit]
     parsed = approved = needs_review = 0
     for story in candidates:
         if rewrite_story(story["id"]) is not None:
@@ -745,10 +745,10 @@ def rewrite_for_stock(limit: int = 10, max_retries: int = 3) -> dict:
     used: set[int] = set()
     for fmt in wanted:
         candidates = [
-            s for s in get_pending(limit=limit, track="drama")
-            if s.get("rubric_score") is not None
+            s for s in get_ranked("pending", "drama")
+            if s.get("quality_score") is not None
             and not s.get("rewritten_content") and s["id"] not in used
-        ]
+        ][:limit]
         if not candidates:
             continue
         story = candidates[0]

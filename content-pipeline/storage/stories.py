@@ -33,7 +33,7 @@ _BACKFILL_DONE: dict[str, bool] = {}
 # building a dynamic UPDATE from caller-controlled column names.
 _UPDATABLE_FIELDS = {
     "rubric_score", "rewritten_content", "destination", "produced_at", "title",
-    "source_score",
+    "source_score", "quality_score", "category",
 }
 
 _SCORE_COLUMN_CACHE: dict[str, bool] = {}
@@ -352,6 +352,35 @@ def get_by_status(status: str, limit: Optional[int] = 10,
         conn.close()
 
 
+def get_ranked(status: str, track: Optional[str] = None,
+               limit: Optional[int] = None) -> list[dict]:
+    """Stories by status ranked: quality_score DESC, source_score DESC (NULLs last), newest first."""
+    sql_limit = -1 if limit is None else limit
+    conn = get_connection()
+    try:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(stories)").fetchall()}
+        parts = []
+        if "quality_score" in cols:
+            parts.append("(quality_score IS NULL), quality_score DESC")
+        if "source_score" in cols:
+            parts.append("(source_score IS NULL), source_score DESC")
+        parts.append("created_at DESC, id DESC")
+        order = ", ".join(parts)
+        if track:
+            rows = conn.execute(
+                f"SELECT * FROM stories WHERE status = ? AND track = ? ORDER BY {order} LIMIT ?",
+                (status, track, sql_limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                f"SELECT * FROM stories WHERE status = ? ORDER BY {order} LIMIT ?",
+                (status, sql_limit),
+            ).fetchall()
+        return [_row_to_dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
 def _stock_format(rewritten_content) -> str:
     """Classify saved rewrite into narrative/conversation/debate."""
     try:
@@ -420,7 +449,7 @@ def count_scored_unused(track: str = "drama") -> int:
     try:
         row = conn.execute(
             "SELECT COUNT(*) AS n FROM stories WHERE track = ? AND ("
-            "(status = 'pending' AND rubric_score IS NOT NULL) "
+            "(status = 'pending' AND quality_score IS NOT NULL) "
             "OR status = 'approved')",
             (track,),
         ).fetchone()

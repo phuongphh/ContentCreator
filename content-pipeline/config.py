@@ -660,6 +660,13 @@ DRAMA_DIALOGUE_GAP_SECONDS = float(os.getenv("DRAMA_DIALOGUE_GAP_SECONDS", "0.4"
 # review gate (review_bot) still stands between here and publish.
 DRAMA_SCORE_THRESHOLD = int(os.getenv("DRAMA_SCORE_THRESHOLD", "4"))
 
+# Drama scorer v2 (100-point quality model). Set DRAMA_SCORER_PROMPT_VERSION=v1
+# to roll back to the 6-criterion 0/1 rubric.
+DRAMA_SCORER_PROMPT_VERSION = (os.getenv("DRAMA_SCORER_PROMPT_VERSION", "v2") or "v2").strip()
+DRAMA_QUALITY_MIN = int(os.getenv("DRAMA_QUALITY_MIN", "70"))
+DRAMA_SCORER_MAX_CHARS = int(os.getenv("DRAMA_SCORER_MAX_CHARS", "12000"))
+DRAMA_SCORER_MAX_TOKENS = int(os.getenv("DRAMA_SCORER_MAX_TOKENS", "1200"))
+
 # Output token ceiling for drama_rewriter's Sonnet call (issue #82). The
 # rewriter emits the Vietnamese script + vn_commentary + title/hook/
 # thumbnail_prompt/tags, all inside a JSON wrapper. Vietnamese tokenizes at
