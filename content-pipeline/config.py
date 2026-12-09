@@ -820,6 +820,11 @@ HF_DAILY_LIMIT = int(os.getenv("HF_DAILY_LIMIT", "10"))
 # Minimum ORIGINAL Reddit upvotes for a story to enter the store (only applied
 # when the dataset has a score column).
 DRAMA_MIN_SOURCE_SCORE = int(os.getenv("DRAMA_MIN_SOURCE_SCORE", "1000"))
+# Nguồn không có upvote gốc (seed tay) — miễn lọc theo source_score.
+DRAMA_SCORE_EXEMPT_SOURCES = [
+    s.strip() for s in os.getenv("DRAMA_SCORE_EXEMPT_SOURCES", "vn_original,url_seed").split(",")
+    if s.strip()
+]
 HF_SCORE_FIELD = os.getenv("HF_SCORE_FIELD", "")      # "" = auto-detect
 HF_VERDICT_FIELD = os.getenv("HF_VERDICT_FIELD", "")  # "" = auto-detect
 # Max rows scanned per daily run while looking for HF_DAILY_LIMIT passing rows.
