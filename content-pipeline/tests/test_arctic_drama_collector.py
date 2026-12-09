@@ -13,7 +13,7 @@ from storage.database import get_connection
 from storage.pipeline_state import get_int
 from collectors import arctic_drama_collector as ac
 
-BASE = 1_700_000_000
+BASE = int(__import__("time").time()) - 40 * 86400
 GOOD_BODY = "story text " * 130  # ~1500 chars
 
 
