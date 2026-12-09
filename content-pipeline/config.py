@@ -817,6 +817,13 @@ HF_DRAMA_DAILY_MODE = os.getenv("HF_DRAMA_DAILY_MODE", "cursor").strip().lower()
 # cushion. Raising this mostly grows the approved backlog and Sonnet spend, not
 # the videos/day, so bump it only when you want a deeper cushion.
 HF_DAILY_LIMIT = int(os.getenv("HF_DAILY_LIMIT", "10"))
+# Minimum ORIGINAL Reddit upvotes for a story to enter the store (only applied
+# when the dataset has a score column).
+DRAMA_MIN_SOURCE_SCORE = int(os.getenv("DRAMA_MIN_SOURCE_SCORE", "1000"))
+HF_SCORE_FIELD = os.getenv("HF_SCORE_FIELD", "")      # "" = auto-detect
+HF_VERDICT_FIELD = os.getenv("HF_VERDICT_FIELD", "")  # "" = auto-detect
+# Max rows scanned per daily run while looking for HF_DAILY_LIMIT passing rows.
+HF_DAILY_SCAN_LIMIT = int(os.getenv("HF_DAILY_SCAN_LIMIT", "2000"))
 
 # --- HuggingFace raw-CSV fallback (issue #92) ---
 # The datasets-server /rows API is a separate, flaky service that periodically

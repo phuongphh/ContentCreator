@@ -79,6 +79,9 @@ _COMMENT_CANDIDATES = [
     "top_comments", "top_comment", "best_comment", "comments", "comment",
     "comment_body", "selftext_comments", "body_comments",
 ]
+_SCORE_CANDIDATES = ["score", "ups", "upvotes", "num_upvotes"]
+_VERDICT_CANDIDATES = ["verdict", "flair", "link_flair_text"]
+_MULTI_COMMENT_COLUMNS = ["comment1", "comment2", "comment3"]
 _REMOVED_SENTINELS = {"[removed]", "[deleted]", ""}
 # Keys a comment dict might use for its text / score, across dataset conventions.
 _COMMENT_TEXT_KEYS = ("body", "content", "text", "comment", "comment_body")
@@ -242,11 +245,30 @@ def _select_quality_comments(comments: list[dict]) -> list[str]:
     return [c["content"] for c in good[:config.HF_COMMENT_TOP_N]]
 
 
-def _row_comments(row: dict, comment_field: str | None) -> list[str]:
-    """Quality comments for a row, or [] when comments are off / column absent."""
-    if not (config.HF_IMPORT_COMMENTS and comment_field):
+def _row_comments(row: dict, comment_field, extra_fields: list[str] | None = None) -> list[str]:
+    """Quality comments for a row, or [] when comments are off / column absent.
+
+    `extra_fields` = comment1/comment2/comment3 style columns, each one plain
+    unscored comment, merged after the primary comment column."""
+    if not config.HF_IMPORT_COMMENTS:
         return []
-    return _select_quality_comments(_parse_comments(row.get(comment_field)))
+    parsed: list[dict] = []
+    if comment_field:
+        parsed.extend(_parse_comments(row.get(comment_field)))
+    for f in (extra_fields or []):
+        val = row.get(f)
+        text = str(val).strip() if val is not None else ""
+        if text:
+            parsed.append({"content": text, "score": None})
+    return _select_quality_comments(parsed)
+
+
+def _resolve_extras(columns: list[str]) -> tuple[str | None, str | None, list[str]]:
+    """(score_field, verdict_field, multi_comment_fields) for a dataset."""
+    score_field = _pick_column(columns, config.HF_SCORE_FIELD, _SCORE_CANDIDATES)
+    verdict_field = _pick_column(columns, config.HF_VERDICT_FIELD, _VERDICT_CANDIDATES)
+    multi = [c for c in _MULTI_COMMENT_COLUMNS if c in columns] if config.HF_IMPORT_COMMENTS else []
+    return score_field, verdict_field, multi
 
 
 def _compose_raw_content(body: str, comments: list[str]) -> str:
@@ -290,8 +312,12 @@ def _resolve_columns(columns: list[str], dataset: str
 
 
 def _import_row(dataset: str, row: dict, title_field: str | None, body_field: str,
-                id_field: str | None, split: str, comment_field: str | None = None) -> str:
-    """Insert one dataset row as a drama story. Returns 'imported'|'dup'|'empty'.
+                id_field: str | None, split: str, comment_field: str | None = None,
+                score_field: str | None = None, verdict_field: str | None = None,
+                comment_fields: list[str] | None = None) -> str:
+    """Insert one dataset row as a drama story.
+
+    Returns 'imported'|'dup'|'empty'|'low_score'.
 
     The single source of truth for row → story mapping (source_id, dedupe,
     metadata, comment enrichment) so the API and CSV paths stay byte-for-byte
@@ -301,16 +327,28 @@ def _import_row(dataset: str, row: dict, title_field: str | None, body_field: st
     body = str(row.get(body_field, "") or "").strip()
     if not body or body in _REMOVED_SENTINELS:
         return "empty"
+    source_score = None
+    if score_field:
+        try:
+            source_score = int(float(row.get(score_field)))
+        except (TypeError, ValueError):
+            source_score = None
+        if source_score is not None and source_score < config.DRAMA_MIN_SOURCE_SCORE:
+            return "low_score"
     source_id = _row_source_id(dataset, row, id_field, title, body)
     # `body` (chưa nối comment) là nguồn vân tay: cùng một bài Reddit đi qua
     # importer/dataset khác nhau có source_id khác hẳn nhưng thân bài y hệt
     # (issue #120 — `aita_csv_9nlh04` vs `hf_AITA-Reddit-Dataset_9nlh04`).
     if dedupe_check(source_id, content=body):
         return "dup"
-    comments = _row_comments(row, comment_field)
+    comments = _row_comments(row, comment_field, comment_fields)
     metadata = {"dataset": dataset, "hf_split": split}
     if comments:
         metadata["top_comments"] = comments
+    if verdict_field:
+        verdict = str(row.get(verdict_field) or "").strip().lower()
+        if verdict:
+            metadata["verdict"] = verdict
     try:
         insert_story(
             source="huggingface",
@@ -320,6 +358,7 @@ def _import_row(dataset: str, row: dict, title_field: str | None, body_field: st
             title=title or None,
             metadata=metadata,
             dedupe_text=body,
+            source_score=source_score,
         )
     except DuplicateStoryError:
         # Chốt chặn ở tầng storage bắt được ca dedupe_check ở trên bỏ lọt —
@@ -329,7 +368,7 @@ def _import_row(dataset: str, row: dict, title_field: str | None, body_field: st
 
 
 def _paginate_import(dataset: str, cfg: str, split: str, offset: int,
-                     limit: int) -> tuple[int, int]:
+                     limit: int, max_scan: int | None = None) -> tuple[int, int]:
     """Import up to `limit` rows starting at `offset`. Returns (imported, scanned).
 
     imported = new stories inserted; scanned = dataset rows consumed (INCLUDING
@@ -338,9 +377,10 @@ def _paginate_import(dataset: str, cfg: str, split: str, offset: int,
     re-scanned next run. Shared by import_dataset (head/tail/manual offset) and
     import_daily (persisted cursor).
     """
-    first = _fetch_rows(dataset, cfg, split, offset, min(_PAGE, limit))
+    first = _fetch_rows(dataset, cfg, split, offset, _PAGE)
     columns = [f["name"] for f in first.get("features", []) if isinstance(f, dict) and "name" in f]
     title_field, body_field, id_field, comment_field = _resolve_columns(columns, dataset)
+    score_field, verdict_field, comment_fields = _resolve_extras(columns)
     logger.info("HF import %s: title=%r body=%r id=%r comment=%r (%d columns)",
                 dataset, title_field, body_field, id_field, comment_field, len(columns))
 
@@ -349,33 +389,39 @@ def _paginate_import(dataset: str, cfg: str, split: str, offset: int,
 
     imported = 0
     scanned = 0  # rows consumed from `offset`; exact even when we break mid-page
-    skipped_dup = skipped_empty = 0
+    skipped_dup = skipped_empty = skipped_low_score = 0
     page = first
     while imported < target:
         rows = page.get("rows", [])
         if not rows:
             break
         for entry in rows:
-            if imported >= target:
+            if imported >= target or (max_scan is not None and scanned >= max_scan):
                 break
             scanned += 1
             row = entry.get("row", {}) if isinstance(entry, dict) else {}
             verdict = _import_row(dataset, row, title_field, body_field, id_field,
-                                  split, comment_field)
+                                  split, comment_field, score_field, verdict_field,
+                                  comment_fields)
             if verdict == "imported":
                 imported += 1
             elif verdict == "dup":
                 skipped_dup += 1
+            elif verdict == "low_score":
+                skipped_low_score += 1
             else:
                 skipped_empty += 1
 
         next_offset = offset + scanned
         if imported >= target or next_offset >= (total_available or next_offset):
             break
-        page = _fetch_rows(dataset, cfg, split, next_offset, min(_PAGE, target - imported))
+        if max_scan is not None and scanned >= max_scan:
+            break
+        page = _fetch_rows(dataset, cfg, split, next_offset, _PAGE)
 
-    logger.info("HF import done: %d new stories (%d dup, %d empty, %d scanned) from %s",
-                imported, skipped_dup, skipped_empty, scanned, dataset)
+    logger.info("HF import done: %d new stories (%d dup, %d empty, %d skipped_low_score, "
+                "%d scanned) from %s",
+                imported, skipped_dup, skipped_empty, skipped_low_score, scanned, dataset)
     return imported, scanned
 
 
@@ -535,7 +581,7 @@ def _csv_row_count(dataset: str) -> int:
 
 
 def _paginate_import_csv(dataset: str, split: str, offset: int,
-                         limit: int) -> tuple[int, int]:
+                         limit: int, max_scan: int | None = None) -> tuple[int, int]:
     """CSV analogue of _paginate_import: import up to `limit` rows starting at
     row `offset` from the cached CSV. Returns (imported, scanned) with the SAME
     semantics — scanned counts rows consumed from `offset` including skipped ones,
@@ -549,30 +595,36 @@ def _paginate_import_csv(dataset: str, split: str, offset: int,
         title_field, body_field, id_field, comment_field = _resolve_columns(columns, dataset)
         logger.info("HF CSV import %s: title=%r body=%r id=%r comment=%r (%d columns)",
                     dataset, title_field, body_field, id_field, comment_field, len(columns))
-        imported = scanned = skipped_dup = skipped_empty = 0
+        score_field, verdict_field, comment_fields = _resolve_extras(columns)
+        imported = scanned = skipped_dup = skipped_empty = skipped_low_score = 0
         for i, row in enumerate(reader):
             if i < offset:
                 continue
-            if imported >= limit:
+            if imported >= limit or (max_scan is not None and scanned >= max_scan):
                 break
             scanned += 1
             verdict = _import_row(dataset, row, title_field, body_field, id_field,
-                                  split, comment_field)
+                                  split, comment_field, score_field, verdict_field,
+                                  comment_fields)
             if verdict == "imported":
                 imported += 1
             elif verdict == "dup":
                 skipped_dup += 1
+            elif verdict == "low_score":
+                skipped_low_score += 1
             else:
                 skipped_empty += 1
     finally:
         f.close()
-    logger.info("HF CSV import done: %d new stories (%d dup, %d empty, %d scanned) from %s",
-                imported, skipped_dup, skipped_empty, scanned, dataset)
+    logger.info("HF CSV import done: %d new stories (%d dup, %d empty, %d skipped_low_score, "
+                "%d scanned) from %s",
+                imported, skipped_dup, skipped_empty, skipped_low_score, scanned, dataset)
     return imported, scanned
 
 
 def _import_window(dataset: str, cfg: str, split: str, offset: int,
-                   limit: int, force_csv: bool = False) -> tuple[int, int]:
+                   limit: int, force_csv: bool = False,
+                   max_scan: int | None = None) -> tuple[int, int]:
     """Import a window via the datasets-server API, falling back to the raw CSV
     when the API viewer is unavailable (issue #92). Single dispatch point so
     import_dataset and import_daily both get the fallback with identical cursor
@@ -582,15 +634,15 @@ def _import_window(dataset: str, cfg: str, split: str, offset: int,
     force_csv=True skips the API entirely (the `--csv` backfill path): read
     straight from the raw CSV even when the API is up."""
     if force_csv:
-        return _paginate_import_csv(dataset, split, offset, limit)
+        return _paginate_import_csv(dataset, split, offset, limit, max_scan)
     try:
-        return _paginate_import(dataset, cfg, split, offset, limit)
+        return _paginate_import(dataset, cfg, split, offset, limit, max_scan)
     except HFDatasetUnavailableError:
         if not config.HF_CSV_FALLBACK_ENABLED:
             raise
         logger.warning("datasets-server unavailable for %s — falling back to raw CSV (issue #92)",
                        dataset)
-        return _paginate_import_csv(dataset, split, offset, limit)
+        return _paginate_import_csv(dataset, split, offset, limit, max_scan)
 
 
 def _dataset_size_or_csv(dataset: str, cfg: str, split: str) -> int:
@@ -669,7 +721,8 @@ def import_daily(dataset: str | None = None, limit: int | None = None) -> int:
                     dataset, offset, total)
         offset = 0
 
-    imported, scanned = _import_window(dataset, cfg, split, offset, limit)
+    imported, scanned = _import_window(dataset, cfg, split, offset, limit,
+                                       max_scan=config.HF_DAILY_SCAN_LIMIT)
     new_offset = offset + scanned
     if total and new_offset >= total:
         new_offset = 0  # wrapped; next run restarts from the top
