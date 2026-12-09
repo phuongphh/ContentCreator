@@ -132,6 +132,13 @@ def score_all_pending(limit: int = 20) -> int:
     ]
     scored = 0
     for story in candidates:
+        sscore = story.get("source_score")
+        if (story.get("source") not in config.DRAMA_SCORE_EXEMPT_SOURCES
+                and (sscore is None or sscore < config.DRAMA_MIN_SOURCE_SCORE)):
+            update_status(story["id"], "parked")
+            logger.info("Story %d parked (source_score=%s < %d)", story["id"], sscore,
+                        config.DRAMA_MIN_SOURCE_SCORE)
+            continue
         if score_story(story["id"]) is not None:
             scored += 1
     logger.info("Scored %d/%d pending drama stories", scored, len(candidates))
