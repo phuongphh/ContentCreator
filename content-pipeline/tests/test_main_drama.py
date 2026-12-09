@@ -522,6 +522,15 @@ class TestStockedRewrite(RenderBase):
 
 
 class TestRunDaily(RenderBase):
+    def setUp(self):
+        super().setUp()
+        # Bước collect gọi cả nguồn Arctic Shift (Story 3). Test không được
+        # chạm mạng thật: mặc định nguồn này trả 0; test nào cần thì tự patch.
+        p = patch("collectors.arctic_drama_collector.collect_all_arctic",
+                  return_value=0)
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_rewrite_summary_counts_saved_outcomes_including_parse_failure(self):
         from processors import drama_rewriter
         from storage.stories import insert_story, update_status
