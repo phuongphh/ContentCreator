@@ -482,7 +482,7 @@ class TestStockedRewrite(RenderBase):
             sid = insert_story("reddit",
                                f"stock_{self._pending_calls}_{i}",
                                f"raw story body number {self._pending_calls}-{i} " + "x" * 40)
-            update_status(sid, "pending", rubric_score=5)
+            update_status(sid, "pending", rubric_score=5, quality_score=83)
 
     def _run(self, stock, side_effect=None):
         from processors import drama_rewriter
@@ -540,7 +540,7 @@ class TestRunDaily(RenderBase):
             for i in range(4)
         ]
         for story_id in ids:
-            update_status(story_id, "pending", rubric_score=5)
+            update_status(story_id, "pending", rubric_score=5, quality_score=83)
         outcomes = dict(zip(ids, [
             ("approved", {"script": "ok"}),
             ("needs_review", {"script": "invalid"}),
@@ -629,7 +629,7 @@ class TestRunDaily(RenderBase):
         from storage.stories import insert_story, update_status
         for i in range(n):
             sid = insert_story("reddit", f"stock_{i}", f"raw {i}")
-            update_status(sid, "pending", rubric_score=5)
+            update_status(sid, "pending", rubric_score=5, quality_score=83)
 
     def test_collect_score_skipped_when_stock_enough(self):
         self._seed_scored(3)

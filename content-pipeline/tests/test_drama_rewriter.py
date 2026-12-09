@@ -413,7 +413,7 @@ class RewriterTestBase(unittest.TestCase):
         self.story_id = stories.insert_story(
             "reddit", "s1", "Some drama story content here.", track="drama",
         )
-        stories.update_status(self.story_id, "pending", rubric_score=6)
+        stories.update_status(self.story_id, "pending", rubric_score=6, quality_score=100)
 
     def tearDown(self):
         self._patch.stop()
@@ -424,7 +424,7 @@ class TestNarrativeRotation(RewriterTestBase):
         sid = stories.insert_story("vn_original", f"rotation-{number}",
                                    f"Chuyện số {number}", track=track,
                                    metadata={"source_note": "keep me"})
-        stories.update_status(sid, "pending", rubric_score=6,
+        stories.update_status(sid, "pending", rubric_score=6, quality_score=100,
                               destination=destination)
         return sid
 

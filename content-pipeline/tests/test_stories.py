@@ -236,7 +236,7 @@ class TestCountScoredUnused(unittest.TestCase):
         from storage.stories import (insert_story, update_status,
                                      count_scored_unused)
         a = insert_story("reddit", "cs_a", "a")
-        update_status(a, "pending", rubric_score=5)
+        update_status(a, "pending", rubric_score=5, quality_score=83)
         b = insert_story("reddit", "cs_b", "b")
         update_status(b, "approved")
         insert_story("reddit", "cs_c", "c")  # unscored pending

@@ -47,7 +47,7 @@ from storage.database import (
     update_video_metadata, get_videos_by_story, set_video_subtitles_burned,
 )
 from storage.pipeline_state import get_int, set_int
-from storage.stories import get_by_status, update_status
+from storage.stories import get_by_status, get_ranked, update_status
 
 LOGS_DIR = os.path.join(os.path.dirname(__file__), "logs")
 os.makedirs(LOGS_DIR, exist_ok=True)
@@ -272,7 +272,7 @@ def render_approved_stories(limit: int | None = None,
     # miss dialogue whenever fresh narrative drafts arrive every day.
     candidates = [
         (story, _render_format(story))
-        for story in get_by_status("approved", limit=None, track="drama")
+        for story in get_ranked("approved", "drama")
     ]
     created: list[int] = []
     attempts_left = limit * 3
