@@ -62,6 +62,12 @@ class ScorerTestBase(unittest.TestCase):
         self.dbpath = os.path.join(self.tmp, "test.db")
         self._patch = patch.object(db.config, "DB_PATH", self.dbpath)
         self._patch.start()
+        # Các test trong file này kiểm tra rubric 6 tiêu chí (v1, đường
+        # rollback). Mặc định nay là v2 nên phải đặt phiên bản tường minh;
+        # v2 có file test riêng (test_drama_scorer_v2.py).
+        self._ver = patch.object(db.config, "DRAMA_SCORER_PROMPT_VERSION", "v1")
+        self._ver.start()
+        self.addCleanup(self._ver.stop)
         db.init_db()
         migrate.migrate_up()
         self.story_id = stories.insert_story(

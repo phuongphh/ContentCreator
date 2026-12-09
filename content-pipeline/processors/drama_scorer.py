@@ -30,6 +30,8 @@ from storage.stories import (
 )
 from storage.database import get_connection
 
+logger = logging.getLogger(__name__)
+
 _V2_CRITERIA = ("hook", "stakes", "escalation", "twist", "payoff", "emotion", "comment_bait")
 _CATEGORIES = {"tra_dua", "gia_dinh", "tinh_cam", "cong_so", "ai_sai", "khac"}
 _FORMAT_HINTS = {"conversation", "debate", "narrative"}
@@ -177,7 +179,6 @@ def _score_story_v2(story_id: int, story: dict) -> dict | None:
                 "passes" if passes else "rejected")
     return result
 
-logger = logging.getLogger(__name__)
 
 _RUBRIC_KEYS = ("hook_3s", "stakes", "twist", "localizable", "comment_bait", "safe")
 
@@ -262,11 +263,15 @@ def score_story(story_id: int) -> dict | None:
 
     total = result["total"]
     passes = result["safe"] == 1 and total >= config.DRAMA_SCORE_THRESHOLD
+    # Rewriter, bộ đếm kho và xếp hạng đều coi "đã chấm" = có quality_score.
+    # Đường rollback v1 vì thế cũng phải ghi cột này (quy đổi thang 6 → 100),
+    # nếu không truyện chấm bằng v1 sẽ không bao giờ được viết lại.
+    quality = round(total * 100 / 6)
     if passes:
-        update_status(story_id, "pending", rubric_score=total)
+        update_status(story_id, "pending", rubric_score=total, quality_score=quality)
         logger.info("Story %d scored %d/6 — passes, ready for rewrite", story_id, total)
     else:
-        update_status(story_id, "rejected", rubric_score=total)
+        update_status(story_id, "rejected", rubric_score=total, quality_score=quality)
         logger.info(
             "Story %d scored %d/6 (safe=%s) — rejected", story_id, total, result["safe"],
         )
