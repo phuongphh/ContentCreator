@@ -554,6 +554,30 @@ def resolve_duplicates(track: Optional[str] = None, apply: bool = False) -> dict
                 mark_duplicate(row["id"], keeper["id"])
     return report
 
+def effective_source_score(story: dict) -> Optional[int]:
+    """Upvote gốc của một story, hoặc None nếu không biết.
+
+    Nguồn sự thật là cột `source_score`. Story Reddit nạp TRƯỚC khi có cột này
+    chỉ lưu upvote trong `metadata.upvotes` (collectors/reddit_drama_collector)
+    — đọc dự phòng ở đây để bộ lọc kho và scorer dùng CHUNG một quy tắc, không
+    nơi nào phải miễn trừ riêng cho nguồn 'reddit'.
+    """
+    score = story.get("source_score")
+    if score is None:
+        meta = story.get("metadata")
+        if isinstance(meta, str):
+            try:
+                meta = json.loads(meta)
+            except (ValueError, TypeError):
+                meta = None
+        if isinstance(meta, dict):
+            score = meta.get("upvotes")
+    try:
+        return int(score) if score is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _row_to_dict(row: Optional[sqlite3.Row]) -> Optional[dict]:
     if row is None:
         return None

@@ -66,6 +66,7 @@ class ScorerTestBase(unittest.TestCase):
         migrate.migrate_up()
         self.story_id = stories.insert_story(
             "reddit", "s1", "Some drama story content here.", track="drama",
+            source_score=5000,  # trên DRAMA_MIN_SOURCE_SCORE — không bị chốt upvote park
         )
 
     def tearDown(self):

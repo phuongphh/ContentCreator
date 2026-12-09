@@ -18,6 +18,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import config
 from storage.database import get_connection, get_videos_by_story
+from storage.stories import effective_source_score
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +131,7 @@ def park(apply: bool = False) -> dict:
             if any((v.get("status") not in ("failed", "rejected")) for v in videos):
                 report["skipped_video"].append(row["id"])
                 continue
-            sc = row["source_score"]
+            sc = effective_source_score(dict(row))
             if sc is None or sc < config.DRAMA_MIN_SOURCE_SCORE:
                 report["parked"].append(row["id"])
                 if apply:

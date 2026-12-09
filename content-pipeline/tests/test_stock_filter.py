@@ -99,6 +99,28 @@ class TestPark(Base):
         self.assertEqual(g(vid)["status"], "approved")
 
 
+class TestParkLegacyReddit(Base):
+    def test_park_reads_metadata_upvotes(self):
+        """Finding Codex PR #193: story Reddit cũ (source_score NULL, upvote nằm
+        trong metadata.upvotes) phải được xét theo upvote thật, không bị park oan."""
+        high = self._add("rd_high", source="reddit", status="approved",
+                         meta={"upvotes": 5000, "subreddit": "ProRevenge"})
+        low = self._add("rd_low2", source="reddit", status="approved",
+                        meta={"upvotes": 300})
+        sf.park(apply=True)
+        self.assertEqual(stories.get_story(high)["status"], "pending")
+        self.assertIsNone(stories.get_story(high)["rewritten_content"])
+        self.assertEqual(stories.get_story(low)["status"], "parked")
+
+    def test_effective_source_score(self):
+        f = stories.effective_source_score
+        self.assertEqual(f({"source_score": 1200, "metadata": {"upvotes": 5}}), 1200)
+        self.assertEqual(f({"source_score": None, "metadata": {"upvotes": "3400"}}), 3400)
+        self.assertEqual(f({"source_score": None, "metadata": '{"upvotes": 77}'}), 77)
+        self.assertIsNone(f({"source_score": None, "metadata": {"score": 50}}))
+        self.assertIsNone(f({"source_score": None, "metadata": "not json"}))
+
+
 class TestScorerGuard(Base):
     def test_guard_parks_without_haiku(self):
         sid = self._add("gs1", source="gsheet")
@@ -111,6 +133,19 @@ class TestScorerGuard(Base):
         client.assert_not_called()
         self.assertEqual(n, 0)
         self.assertEqual(stories.get_story(sid)["status"], "parked")
+
+    def test_guard_uses_legacy_reddit_upvotes(self):
+        """Story Reddit cũ chỉ có metadata.upvotes: dưới ngưỡng thì park, không
+        gọi Haiku — không còn miễn trừ cứng cho nguồn 'reddit'."""
+        low = self._add("rd_low", source="reddit", meta={"upvotes": 200})
+        conn = db.get_connection()
+        conn.execute("UPDATE stories SET rubric_score=NULL WHERE id=?", (low,))
+        conn.commit()
+        conn.close()
+        with patch.object(drama_scorer.anthropic, "Anthropic") as client:
+            drama_scorer.score_all_pending()
+        client.assert_not_called()
+        self.assertEqual(stories.get_story(low)["status"], "parked")
 
     def test_exempt_default(self):
         self.assertEqual(drama_scorer.config.DRAMA_SCORE_EXEMPT_SOURCES,

@@ -163,6 +163,7 @@ def collect_subreddit(sub_config: dict) -> int:
             dedupe_text=raw_content,
             track="drama",
             title=post["title"],
+            source_score=post["ups"],
             metadata={
                 "subreddit": name,
                 "upvotes": post["ups"],
