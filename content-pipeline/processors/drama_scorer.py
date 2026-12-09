@@ -216,6 +216,7 @@ def score_story(story_id: int) -> dict | None:
 
     if config.DRAMA_SCORER_PROMPT_VERSION != "v1":
         return _score_story_v2(story_id, story)
+    # v1 rollback path below
 
     prompt_template = load_prompt("drama", "scorer", version="v1")
     # Truncate like ai_scorer.py/ai_analyzer.py do — keeps token cost bounded
