@@ -33,7 +33,21 @@ _BACKFILL_DONE: dict[str, bool] = {}
 # building a dynamic UPDATE from caller-controlled column names.
 _UPDATABLE_FIELDS = {
     "rubric_score", "rewritten_content", "destination", "produced_at", "title",
+    "source_score",
 }
+
+_SCORE_COLUMN_CACHE: dict[str, bool] = {}
+
+
+def _has_source_score_column(conn: sqlite3.Connection) -> bool:
+    """True nếu migration 012 đã chạy trên DB này (cache theo đường dẫn DB)."""
+    key = config.DB_PATH
+    cached = _SCORE_COLUMN_CACHE.get(key)
+    if cached is None:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(stories)").fetchall()}
+        cached = "source_score" in cols
+        _SCORE_COLUMN_CACHE[key] = cached
+    return cached
 
 
 # --- Dedupe theo NỘI DUNG (issue #120) ---
@@ -188,7 +202,8 @@ def find_by_content(content_hash: Optional[str]) -> Optional[dict]:
 def insert_story(source: str, source_id: Optional[str], raw_content: str,
                  track: str = "drama", title: Optional[str] = None,
                  metadata: Optional[dict] = None,
-                 dedupe_text: Optional[str] = None) -> int:
+                 dedupe_text: Optional[str] = None,
+                 source_score: Optional[int] = None) -> int:
     """Insert a new story with status='pending'. Returns the story id.
 
     Args:
@@ -237,6 +252,9 @@ def insert_story(source: str, source_id: Optional[str], raw_content: str,
                     json.dumps(metadata, ensure_ascii=False) if metadata is not None else None,
                 ),
             )
+        if source_score is not None and _has_source_score_column(conn):
+            conn.execute("UPDATE stories SET source_score = ? WHERE id = ?",
+                         (int(source_score), cursor.lastrowid))
         conn.commit()
         logger.info("Inserted story id=%d source=%s source_id=%s", cursor.lastrowid, source, source_id)
         return cursor.lastrowid
