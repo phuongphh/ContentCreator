@@ -497,6 +497,7 @@ def run_daily(steps: list[str] | None = None, limit: int | None = None) -> dict:
             ("reddit", "collectors.reddit_drama_collector", "collect_all_drama"),
             ("lemmy", "collectors.lemmy_drama_collector", "collect_all_lemmy"),
             ("gsheet", "collectors.gsheet_drama_importer", "collect_all_gsheet"),
+            ("arctic", "collectors.arctic_drama_collector", "collect_all_arctic"),
         ):
             try:
                 mod = __import__(collector, fromlist=["*"])
