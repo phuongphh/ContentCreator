@@ -879,6 +879,27 @@ GSHEET_TIMEOUT = int(os.getenv("GSHEET_TIMEOUT", "30"))
 # Download cap — a sheet is small; 20MB means something is wrong (or hostile).
 GSHEET_MAX_BYTES = int(os.getenv("GSHEET_MAX_BYTES", str(20 * 1024 * 1024)))
 
+# --- Arctic Shift public Reddit archive (high-upvote stories, no API key) ---
+ARCTIC_ENABLED = os.getenv("ARCTIC_ENABLED", "1") == "1"
+ARCTIC_BASE_URL = os.getenv("ARCTIC_BASE_URL", "https://arctic-shift.photon-reddit.com").rstrip("/")
+ARCTIC_TIMEOUT = int(os.getenv("ARCTIC_TIMEOUT", "30"))
+ARCTIC_USER_AGENT = os.getenv(
+    "ARCTIC_USER_AGENT", "ai5phut-content-pipeline/1.0 (drama story collector)"
+)
+ARCTIC_SUBREDDITS = [
+    s.strip() for s in os.getenv(
+        "ARCTIC_SUBREDDITS",
+        "BestofRedditorUpdates,pettyrevenge,ProRevenge,JUSTNOMIL,entitledparents,MaliciousCompliance",
+    ).split(",") if s.strip()
+]
+ARCTIC_START_DATE = os.getenv("ARCTIC_START_DATE", "2025-01-01")
+ARCTIC_SETTLE_DAYS = int(os.getenv("ARCTIC_SETTLE_DAYS", "7"))
+ARCTIC_DAILY_LIMIT = int(os.getenv("ARCTIC_DAILY_LIMIT", "3"))
+ARCTIC_MAX_PAGES = int(os.getenv("ARCTIC_MAX_PAGES", "5"))
+ARCTIC_MIN_BODY_CHARS = int(os.getenv("ARCTIC_MIN_BODY_CHARS", "800"))
+ARCTIC_MAX_BODY_CHARS = int(os.getenv("ARCTIC_MAX_BODY_CHARS", "20000"))
+ARCTIC_TOP_COMMENTS = int(os.getenv("ARCTIC_TOP_COMMENTS", "3"))
+
 # Drama backlog alert (issue #78 follow-up). With Reddit off by default, the
 # Drama channel is fed by manual seeds — so the meaningful health signal is "not
 # enough stories queued to keep producing", not "a collector went silent". When
