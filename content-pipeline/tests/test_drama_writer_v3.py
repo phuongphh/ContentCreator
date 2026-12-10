@@ -88,6 +88,31 @@ class TestNormalize(unittest.TestCase):
             w3.normalize_draft(same)
 
 
+class TestDialogueQuestion(unittest.TestCase):
+    Q = "con dâu hay mẹ chồng?"
+    FULL = "Bạn chọn phe nào: con dâu hay mẹ chồng?"
+
+    def test_variant_inside_turn_removed(self):
+        for fmt in ("conversation", "debate"):
+            d = _dlg_draft(fmt)
+            d["dialogue"][2]["text"] += " BẠN CHỌN PHE NÀO con dâu, hay mẹ chồng"
+            r = w3.normalize_draft(d, fmt)
+            self.assertEqual(r["script"].count(self.Q), 1)
+            self.assertEqual(r["script"].splitlines()[-1], self.FULL)
+
+    def test_question_only_turn_removed_and_alternates(self):
+        for fmt in ("conversation", "debate"):
+            d = _dlg_draft(fmt)
+            d["dialogue"][3]["text"] = "bạn chọn phe nào con dâu hay mẹ chồng"
+            r = w3.normalize_draft(d, fmt)
+            turns = r["dialogue"]
+            self.assertEqual(len(turns), 5)
+            self.assertTrue(all(t["text"].strip() for t in turns))
+            self.assertEqual([t["speaker"] for t in turns], list("ABABA"))
+            self.assertEqual(r["script"].count(self.Q), 1)
+            self.assertTrue(r["script"].endswith(self.FULL))
+
+
 class TestWriteStory(unittest.TestCase):
     story = {"id": 1, "raw_content": "Chuyện gốc\n\n---\nTOP COMMENTS FROM REDDIT:\nbình luận X",
              "metadata": {"skeleton": {"protagonist": "con dâu"}}}

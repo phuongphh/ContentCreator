@@ -154,6 +154,36 @@ def normalize_draft(draft: dict, fmt: str = "narrative") -> dict:
     }
 
 
+def _strip_question_turns(turns: list[dict], question: str) -> list[dict]:
+    """Remove model-written copies of the question, then restore A/B alternation."""
+    qnorm = _norm(question)
+    words = qnorm.split()
+    pattern = re.compile(r"\W*".join(re.escape(w) for w in words) + r"\W*",
+                         re.IGNORECASE) if words else None
+    speakers = {}
+    for t in turns:
+        speakers.setdefault(t["speaker"], t)
+    order = [t["speaker"] for t in turns[:1]] + [s for s in speakers if s != turns[0]["speaker"]]
+    kept = []
+    for t in turns:
+        text = t["text"]
+        if qnorm and qnorm in _norm(text):
+            if _norm(text) == qnorm:
+                continue
+            text = pattern.sub(" ", text)
+            text = " ".join(text.split())
+            if not _norm(text):
+                continue
+        kept.append(dict(t, text=text))
+    for i, t in enumerate(kept):
+        src = speakers[order[i % 2]] if len(order) > 1 else t
+        t["speaker"] = src["speaker"]
+        t["display_name"] = src["display_name"]
+        if src.get("gender"):
+            t["gender"] = src["gender"]
+    return kept
+
+
 def _normalize_dialogue(draft, fmt, beats, openings, q, question) -> dict:
     from processors import drama_rewriter
     turns = drama_rewriter.parse_dialogue({"dialogue": draft.get("dialogue")})
@@ -164,11 +194,10 @@ def _normalize_dialogue(draft, fmt, beats, openings, q, question) -> dict:
         drama_rewriter.dialogue_gender_issues(turns)
     if issues:
         raise ValueError("; ".join(issues))
-    qnorm = _norm(question)
-    for t in turns:
-        if qnorm and qnorm in _norm(t["text"]):
-            t["text"] = re.sub(re.escape(question), "", t["text"]).strip() or t["text"]
-    turns[-1]["text"] = turns[-1]["text"].rstrip() + " " + question
+    turns = _strip_question_turns(turns, question)
+    if len(turns) < 2:
+        raise ValueError("dialogue too short after removing question copy")
+    turns[-1]["text"] = turns[-1]["text"].rstrip() + "\n" + question
     script = "\n\n".join(t["text"] for t in turns)
     words = len(script.split())
     if not V3_HARD_MIN_WORDS <= words <= V3_HARD_MAX_WORDS:
