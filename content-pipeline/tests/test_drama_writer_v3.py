@@ -144,6 +144,8 @@ class TestWriteStory(unittest.TestCase):
 
 
 class TestHook(unittest.TestCase):
+    story = TestWriteStory.story
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self._p = patch.object(db.config, "DB_PATH", os.path.join(self.tmp, "t.db"))
