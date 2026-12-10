@@ -531,6 +531,17 @@ def _rewrite_story(story_id: int, force_format: str | None = None) -> dict | Non
         logger.error("Story %d not found", story_id)
         return None
 
+    import config_drama
+    if config_drama.DRAMA_V3_ENABLED:
+        from processors import drama_writer_v3
+        status, v3_result = drama_writer_v3.write_story_v3(story)
+        if status != "approved":
+            update_status(story_id, "rejected")  # dropped silently: no notification
+            return None
+        update_status(story_id, "approved",
+                      rewritten_content=json.dumps(v3_result, ensure_ascii=False))
+        return v3_result
+
     assignment = select_narrative(story)
     if assignment and force_format and "_assigned" not in assignment:
         meta = story.get("metadata")

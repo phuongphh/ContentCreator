@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+"""Drama writer v3: 5 beats, 3 typed openings, critic pass, one rewrite."""
+
+import json
+import logging
+import os
+import re
+import sys
+
+import anthropic
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import claude_compat
+import config
+import config_drama
+from processors.ai_usage import log_token_usage
+from processors.prompt_loader import load_prompt, render
+
+logger = logging.getLogger(__name__)
+
+BANNED_OPENING = "tôi có sai không"
+BEAT_KEYS = ("opening", "context", "escalation", "turn", "ending")
+SCORE_KEYS = ("opening", "beats", "turn", "naturalness")
+
+
+def _norm(text: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", str(text).lower()).split())
+
+
+def _parse_json(text: str) -> dict:
+    match = re.search(r"\{.*\}", text or "", re.DOTALL)
+    if not match:
+        raise ValueError("no JSON object in reply")
+    return json.loads(match.group())
+
+
+def _call_model(prompt: str, model: str, max_tokens: int, label: str, story_id) -> dict:
+    client = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY)
+    message = client.messages.create(
+        model=model,
+        **claude_compat.request_options(model),
+        max_tokens=max_tokens,
+        messages=[{"role": "user", "content": prompt}],
+    )
+    log_token_usage(label, story_id, message)
+    return _parse_json(claude_compat.reply_text(message))
+
+
+def _skeleton_of(story: dict) -> dict:
+    meta = story.get("metadata")
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except ValueError:
+            meta = None
+    if not isinstance(meta, dict):
+        return {}
+    skel = meta.get("skeleton")
+    if not isinstance(skel, dict):
+        scoring = meta.get("scoring")
+        skel = scoring.get("skeleton") if isinstance(scoring, dict) else None
+    return skel if isinstance(skel, dict) else {}
+
+
+def _comments_of(story: dict) -> str:
+    raw = story.get("raw_content") or ""
+    marker = "TOP COMMENTS FROM REDDIT:"
+    if marker in raw:
+        return raw.split(marker, 1)[1].strip()[:2000]
+    return ""
+
+
+def _body_of(story: dict) -> str:
+    raw = story.get("raw_content") or ""
+    return raw.split("\n\n---\nTOP COMMENTS FROM REDDIT:", 1)[0][:3000]
+
+
+def build_prompt(story: dict, fix_notes: str = "") -> str:
+    template = load_prompt("drama", "writer_v3", version="v1")
+    skeleton = json.dumps(_skeleton_of(story), ensure_ascii=False)
+    return render(
+        template,
+        SKELETON=skeleton,
+        COMMENTS=_comments_of(story) or "(không có)",
+        RAW_CONTENT=_body_of(story),
+        FIX_NOTES=fix_notes,
+    )
+
+
+def normalize_draft(draft: dict) -> dict:
+    """Validate a writer draft and build the final result. Raises ValueError."""
+    beats = draft.get("beats")
+    if not isinstance(beats, dict) or any(not beats.get(k) for k in BEAT_KEYS):
+        raise ValueError("draft must have 5 beats: %s" % (BEAT_KEYS,))
+    esc = beats.get("escalation")
+    if isinstance(esc, list) and not 2 <= len(esc) <= 3:
+        raise ValueError("escalation needs 2-3 steps")
+    openings = []
+    for o in draft.get("openings") or []:
+        if isinstance(o, dict) and o.get("text") and o.get("type"):
+            if _norm(o["text"]) != _norm(BANNED_OPENING):
+                openings.append({"type": str(o["type"]).strip(), "text": str(o["text"]).strip()})
+    if len(openings) != 3 or len({_norm(o["type"]) for o in openings}) != 3:
+        raise ValueError("need exactly 3 opening candidates of 3 distinct types")
+    q = draft.get("question") or {}
+    if not all(isinstance(q.get(k), str) and q[k].strip() for k in ("text", "option_a", "option_b")):
+        raise ValueError("question needs text and two options")
+    script = str(draft.get("script") or "").strip()
+    words = len(script.split())
+    if not config_drama.DRAMA_V3_MIN_WORDS <= words <= config_drama.DRAMA_V3_MAX_WORDS:
+        raise ValueError("script has %d words, outside %d-%d" % (
+            words, config_drama.DRAMA_V3_MIN_WORDS, config_drama.DRAMA_V3_MAX_WORDS))
+    if not draft.get("title") or not draft.get("tags"):
+        raise ValueError("title and tags required")
+    question = "%s %s hay %s?" % (q["text"].strip().rstrip("?"), q["option_a"].strip(),
+                                    q["option_b"].strip())
+    return {
+        "title": str(draft["title"]),
+        "hook": openings[0]["text"],
+        "script": script + "\n\n" + question,
+        "vn_commentary": "",
+        "vn_reactions": "",
+        "thumbnail_prompt": str(draft.get("thumbnail_prompt") or draft["title"]),
+        "tags": list(draft["tags"]),
+        "beats": beats,
+        "opening_candidates": openings,
+        "question": {"text": q["text"].strip(), "option_a": q["option_a"].strip(),
+                     "option_b": q["option_b"].strip()},
+        "narrative_format": "narrative",
+        "v3": True,
+    }
+
+
+def critique(result: dict, story_id=None) -> tuple[dict, int]:
+    """One cheap critic call. Returns (scores, best_opening_index)."""
+    template = load_prompt("drama", "critic_v3", version="v1")
+    prompt = render(template, DRAFT=json.dumps(
+        {k: result[k] for k in ("beats", "opening_candidates", "script")}, ensure_ascii=False))
+    reply = _call_model(prompt, config_drama.DRAMA_V3_CRITIC_MODEL,
+                        config_drama.DRAMA_V3_CRITIC_MAX_TOKENS, "drama_critic_v3", story_id)
+    scores = {k: float(reply.get(k, 0)) for k in SCORE_KEYS}
+    idx = reply.get("best_opening_index", 0)
+    idx = idx if isinstance(idx, int) and 0 <= idx < 3 else 0
+    return scores, idx
+
+
+def _passes(scores: dict) -> bool:
+    return all(v >= config_drama.DRAMA_V3_MIN_SCORE for v in scores.values())
+
+
+def _write_once(story: dict, fix_notes: str = "") -> dict:
+    prompt = build_prompt(story, fix_notes)
+    draft = _call_model(prompt, config.SONNET_MODEL, config_drama.DRAMA_V3_MAX_TOKENS,
+                        "drama_writer_v3", story.get("id"))
+    return normalize_draft(draft)
+
+
+def write_story_v3(story: dict) -> tuple[str, dict | None]:
+    """Returns ('approved', result) or ('dropped', None). Never notifies."""
+    notes = ""
+    for attempt in range(2):
+        try:
+            result = _write_once(story, notes)
+            scores, idx = critique(result, story.get("id"))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Story %s v3 attempt %d failed: %s", story.get("id"), attempt + 1, e)
+            notes = "\nLần trước bị lỗi: %s. Sửa lại.\n" % e
+            continue
+        if _passes(scores):
+            result["hook"] = result["opening_candidates"][idx]["text"]
+            result["critic_scores"] = scores
+            return "approved", result
+        weak = [k for k, v in scores.items() if v < config_drama.DRAMA_V3_MIN_SCORE]
+        notes = "\nLần trước điểm thấp ở: %s. Viết lại tốt hơn.\n" % ", ".join(weak)
+    logger.info("Story %s dropped by v3 critic", story.get("id"))
+    return "dropped", None
