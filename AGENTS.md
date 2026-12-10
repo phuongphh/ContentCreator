@@ -43,12 +43,15 @@ Module khác: tìm `tests/test_<tên module>.py`.
 
 ## Luật hay bị vấp
 
-1. **Tính năng mới mặc định TẮT.** Hành vi mới đặt sau một cờ trong `config.py` có giá trị
+1. **Tính năng mới mặc định TẮT.** Hành vi mới đặt sau một cờ cấu hình có giá trị
    mặc định giữ hành vi cũ, trừ khi story nói rõ phải bật. Nhờ vậy test có sẵn không hỏng.
    Nếu story yêu cầu đổi mặc định, sửa luôn test có sẵn trong cùng PR (thường là ghim
-   giá trị cũ bằng `patch.object(config, ...)` trong `setUp`).
-2. **Cấu hình mới: nối vào CUỐI `config.py`**, đọc bằng `os.getenv` với mặc định, không sửa
-   giữa file. Dòng cuối hiện tại của file là `LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")`.
+   giá trị cũ bằng `patch.object` trong `setUp`).
+2. **Cấu hình mới KHÔNG thêm vào `config.py`.** File đó 58 KB và bị đọc trọn mỗi lần có
+   trong danh sách sửa. Cờ và ngưỡng mới của track Drama đặt trong `config_drama.py`
+   (cùng thư mục; chưa có thì tạo, dòng đầu `import os` và `import config` để `.env` đã
+   được nạp), đọc bằng `os.getenv` với mặc định. Code dùng `import config_drama`; test ghim
+   bằng `patch.object(config_drama, ...)`. Cấu hình đã có trong `config.py` thì để nguyên.
 3. **Code mới ưu tiên file mới** (module mới + `tests/test_<module>.py` mới). File cũ chỉ
    sửa ở chỗ nối vào.
 4. **Thêm nguồn vào bước collect của `main_drama`**: thêm stub cho hàm đó trong
