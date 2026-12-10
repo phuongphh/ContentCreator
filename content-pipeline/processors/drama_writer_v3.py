@@ -22,6 +22,18 @@ logger = logging.getLogger(__name__)
 BANNED_OPENING = "tôi có sai không"
 BEAT_KEYS = ("opening", "context", "escalation", "turn", "ending")
 SCORE_KEYS = ("opening", "beats", "turn", "naturalness")
+V3_HARD_MIN_WORDS = 120
+V3_HARD_MAX_WORDS = 320
+BODY_MAX_CHARS = 3000
+
+
+def _trim_middle(text: str, max_chars: int) -> str:
+    """Keep head and tail (2/3 + 1/3) like the scoring step."""
+    if len(text) <= max_chars:
+        return text
+    head = (max_chars * 2) // 3
+    tail = max_chars - head
+    return text[:head] + "\n[...]\n" + text[-tail:]
 
 
 def _norm(text: str) -> str:
@@ -73,7 +85,7 @@ def _comments_of(story: dict) -> str:
 
 def _body_of(story: dict) -> str:
     raw = story.get("raw_content") or ""
-    return raw.split("\n\n---\nTOP COMMENTS FROM REDDIT:", 1)[0][:3000]
+    return _trim_middle(raw.split("\n\n---\nTOP COMMENTS FROM REDDIT:", 1)[0], BODY_MAX_CHARS)
 
 
 def build_prompt(story: dict, fix_notes: str = "") -> str:
@@ -107,18 +119,25 @@ def normalize_draft(draft: dict) -> dict:
     if not all(isinstance(q.get(k), str) and q[k].strip() for k in ("text", "option_a", "option_b")):
         raise ValueError("question needs text and two options")
     script = str(draft.get("script") or "").strip()
-    words = len(script.split())
-    if not config_drama.DRAMA_V3_MIN_WORDS <= words <= config_drama.DRAMA_V3_MAX_WORDS:
-        raise ValueError("script has %d words, outside %d-%d" % (
-            words, config_drama.DRAMA_V3_MIN_WORDS, config_drama.DRAMA_V3_MAX_WORDS))
     if not draft.get("title") or not draft.get("tags"):
         raise ValueError("title and tags required")
     question = "%s %s hay %s?" % (q["text"].strip().rstrip("?"), q["option_a"].strip(),
                                     q["option_b"].strip())
+    # The question appears exactly once, at the end: strip any copy the model left in the body.
+    script = script.replace(question, "").strip()
+    qtext = q["text"].strip().rstrip("?")
+    sentences = re.split(r"(?<=[.!?])\s+", script)
+    if sentences and sentences[-1].endswith("?") and _norm(qtext) in _norm(sentences[-1]):
+        script = " ".join(sentences[:-1]).strip()
+    composed = script + "\n\n" + question
+    words = len(composed.split())
+    if not V3_HARD_MIN_WORDS <= words <= V3_HARD_MAX_WORDS:
+        raise ValueError("script has %d words, outside %d-%d" % (
+            words, V3_HARD_MIN_WORDS, V3_HARD_MAX_WORDS))
     return {
         "title": str(draft["title"]),
         "hook": openings[0]["text"],
-        "script": script + "\n\n" + question,
+        "script": composed,
         "vn_commentary": "",
         "vn_reactions": "",
         "thumbnail_prompt": str(draft.get("thumbnail_prompt") or draft["title"]),
@@ -157,15 +176,22 @@ def _write_once(story: dict, fix_notes: str = "") -> dict:
 
 
 def write_story_v3(story: dict) -> tuple[str, dict | None]:
-    """Returns ('approved', result) or ('dropped', None). Never notifies."""
+    """Returns ('approved', result), ('dropped', None) or ('retry', None). Never notifies.
+
+    'dropped' only when a critic score was obtained and is still too low after the
+    single rewrite; any technical failure on the final attempt gives 'retry'.
+    """
     notes = ""
+    technical = False
     for attempt in range(2):
+        technical = False
         try:
             result = _write_once(story, notes)
             scores, idx = critique(result, story.get("id"))
         except Exception as e:  # noqa: BLE001
             logger.warning("Story %s v3 attempt %d failed: %s", story.get("id"), attempt + 1, e)
             notes = "\nLần trước bị lỗi: %s. Sửa lại.\n" % e
+            technical = True
             continue
         if _passes(scores):
             result["hook"] = result["opening_candidates"][idx]["text"]
@@ -173,5 +199,8 @@ def write_story_v3(story: dict) -> tuple[str, dict | None]:
             return "approved", result
         weak = [k for k, v in scores.items() if v < config_drama.DRAMA_V3_MIN_SCORE]
         notes = "\nLần trước điểm thấp ở: %s. Viết lại tốt hơn.\n" % ", ".join(weak)
+    if technical:
+        logger.info("Story %s v3 left pending after technical failure", story.get("id"))
+        return "retry", None
     logger.info("Story %s dropped by v3 critic", story.get("id"))
     return "dropped", None

@@ -47,6 +47,23 @@ class TestNormalize(unittest.TestCase):
     def test_word_bounds(self):
         with self.assertRaises(ValueError):
             w3.normalize_draft(_draft(words=100))
+        self.assertEqual(len(w3.normalize_draft(_draft(words=290))["script"].split()) >= 290, True)
+        with self.assertRaises(ValueError):
+            w3.normalize_draft(_draft(words=330))
+
+    def test_question_once_and_last(self):
+        d = _draft()
+        q = "Bạn chọn phe nào: con dâu hay mẹ chồng?"
+        d["script"] = d["script"] + " " + q
+        r = w3.normalize_draft(d)
+        self.assertEqual(r["script"].count(q), 1)
+        self.assertTrue(r["script"].endswith(q))
+
+    def test_tail_kept_on_truncation(self):
+        raw = "đầu " * 2000 + "CUỐI_QUAN_TRỌNG"
+        body = w3._body_of({"raw_content": raw})
+        self.assertIn("CUỐI_QUAN_TRỌNG", body)
+        self.assertLessEqual(len(body), w3.BODY_MAX_CHARS + 10)
 
     def test_ac2_distinct_and_banned(self):
         self.assertEqual(len(w3.normalize_draft(_draft())["opening_candidates"]), 3)
@@ -85,6 +102,27 @@ class TestWriteStory(unittest.TestCase):
         self.assertEqual(status, "approved")
         self.assertEqual(m.call_count, 4)
 
+    def test_technical_failure_is_retry(self):
+        with patch.object(w3, "_call_model", side_effect=RuntimeError("net")), \
+             patch("notifier.telegram_bot.send_alert") as alert:
+            status, res = w3.write_story_v3(self.story)
+        self.assertEqual((status, res), ("retry", None))
+        alert.assert_not_called()
+
+    def test_unparsable_reply_is_retry(self):
+        with patch.object(w3, "_parse_json", side_effect=ValueError("x")), \
+             patch.object(w3.anthropic, "Anthropic"), \
+             patch.object(w3, "log_token_usage"), \
+             patch.object(w3.claude_compat, "reply_text", return_value="junk"):
+            status, _ = w3.write_story_v3(self.story)
+        self.assertEqual(status, "retry")
+
+    def test_second_critic_failure_is_retry(self):
+        replies = [_draft(), dict(BAD), _draft(), RuntimeError("net")]
+        with patch.object(w3, "_call_model", side_effect=replies):
+            status, _ = w3.write_story_v3(self.story)
+        self.assertEqual(status, "retry")
+
     def test_ac3_drop_after_second_failure(self):
         replies = [_draft(), dict(BAD), _draft(), dict(BAD)]
         with patch.object(w3, "_call_model", side_effect=replies), \
@@ -111,15 +149,47 @@ class TestHook(unittest.TestCase):
 
     def test_v3_on_approved_and_dropped(self):
         with patch.object(config_drama, "DRAMA_V3_ENABLED", True), \
+             patch.object(drama_rewriter, "select_narrative", return_value=None), \
              patch.object(w3, "write_story_v3", return_value=("approved", {"title": "t"})):
             self.assertEqual(drama_rewriter.rewrite_story(self.sid), {"title": "t"})
         self.assertEqual(stories.get_story(self.sid)["status"], "approved")
         stories.update_status(self.sid, "pending")
         with patch.object(config_drama, "DRAMA_V3_ENABLED", True), \
+             patch.object(drama_rewriter, "select_narrative", return_value=None), \
              patch.object(w3, "write_story_v3", return_value=("dropped", None)), \
              patch("notifier.telegram_bot.send_alert") as alert:
             self.assertIsNone(drama_rewriter.rewrite_story(self.sid))
+        self.assertEqual(stories.get_story(self.sid)["status"], "rejected")
         alert.assert_not_called()
+        stories.update_status(self.sid, "pending")
+        with patch.object(config_drama, "DRAMA_V3_ENABLED", True), \
+             patch.object(drama_rewriter, "select_narrative", return_value=None), \
+             patch.object(w3, "write_story_v3", return_value=("retry", None)):
+            self.assertIsNone(drama_rewriter.rewrite_story(self.sid))
+        self.assertEqual(stories.get_story(self.sid)["status"], "pending")
+
+    def test_conversation_and_debate_use_legacy(self):
+        for fmt in ("conversation", "debate"):
+            with patch.object(config_drama, "DRAMA_V3_ENABLED", True), \
+                 patch.object(drama_rewriter, "select_narrative",
+                              return_value={"sequence": 5, "format": fmt}), \
+                 patch.object(w3, "write_story_v3") as v3, \
+                 patch.object(drama_rewriter.anthropic, "Anthropic",
+                              side_effect=RuntimeError("legacy")):
+                with self.assertRaises(RuntimeError):
+                    drama_rewriter.rewrite_story(self.sid)
+            v3.assert_not_called()
+
+    def test_narrative_v3_keeps_format(self):
+        res = {"title": "t"}
+        with patch.object(config_drama, "DRAMA_V3_ENABLED", True), \
+             patch.object(drama_rewriter, "select_narrative",
+                          return_value={"sequence": 1, "format": "narrative"}), \
+             patch.object(drama_rewriter, "save_narrative") as save, \
+             patch.object(w3, "write_story_v3", return_value=("approved", res)):
+            out = drama_rewriter.rewrite_story(self.sid)
+        self.assertEqual(out["narrative_format"], "narrative")
+        save.assert_called_once()
 
     def test_ac5_switch_off_uses_legacy_no_critic(self):
         with patch.object(config_drama, "DRAMA_V3_ENABLED", False), \
