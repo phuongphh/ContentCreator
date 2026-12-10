@@ -207,6 +207,36 @@ class TestHook(unittest.TestCase):
                 self.assertEqual(w3.write_story_v3(self.story, fmt), ("dropped", None))
             alert.assert_not_called()
 
+    def test_question_in_dialogue_rewrite_once(self):
+        bad = _dlg_draft()
+        bad["dialogue"][2]["text"] += " BẠN CHỌN PHE NÀO con dâu, hay mẹ chồng"
+        prompts = []
+
+        def fake(prompt, model, max_tokens, label, sid):
+            prompts.append(prompt)
+            return [bad, _dlg_draft()][len(prompts) - 1] if label == "drama_writer_v3" \
+                else dict(GOOD)
+        with patch.object(w3, "_call_model", side_effect=fake):
+            st, res = w3.write_story_v3(self.story, "conversation")
+        self.assertEqual(st, "approved")
+        self.assertIn("KHÔNG được viết câu hỏi chọn phe", prompts[1])
+        self.assertEqual(res["script"].count("con dâu hay mẹ chồng?"), 1)
+        self.assertTrue(res["dialogue"][-1]["text"].endswith("con dâu hay mẹ chồng?"))
+
+    def test_question_in_dialogue_twice_is_retry(self):
+        bad = _dlg_draft()
+        bad["dialogue"][2]["text"] += " Bạn chọn phe nào con dâu hay mẹ chồng"
+        with patch.object(w3, "_call_model", side_effect=[bad, bad, bad, bad]), \
+             patch("notifier.telegram_bot.send_alert") as alert:
+            st, res = w3.write_story_v3(self.story, "debate")
+        self.assertEqual((st, res), ("retry", None))
+        alert.assert_not_called()
+
+    def test_prompts_forbid_question_in_dialogue(self):
+        for fmt in ("conversation", "debate"):
+            p = w3.build_prompt(self.story, "", fmt)
+            self.assertIn("KHÔNG viết câu hỏi chọn phe trong dialogue", p)
+
     def test_dialogue_saved_in_stock(self):
         for fmt in ("conversation", "debate"):
             stories.update_status(self.sid, "pending", rewritten_content=None)

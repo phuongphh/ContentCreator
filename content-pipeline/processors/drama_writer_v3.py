@@ -154,6 +154,19 @@ def normalize_draft(draft: dict, fmt: str = "narrative") -> dict:
     }
 
 
+class _QuestionInDialogue(ValueError):
+    """The model wrote the take-a-side question inside the dialogue."""
+
+
+QUESTION_REMINDER = ("\nLần trước bạn đã viết câu hỏi chọn phe BÊN TRONG dialogue. "
+                     "KHÔNG được viết câu hỏi chọn phe trong dialogue; chỉ đưa vào trường question.\n")
+
+
+def _question_in_dialogue(turns, question: str) -> bool:
+    qnorm = _norm(question)
+    return bool(qnorm) and any(qnorm in _norm(t["text"]) for t in turns)
+
+
 def _normalize_dialogue(draft, fmt, beats, openings, q, question) -> dict:
     from processors import drama_rewriter
     turns = drama_rewriter.parse_dialogue({"dialogue": draft.get("dialogue")})
@@ -164,10 +177,8 @@ def _normalize_dialogue(draft, fmt, beats, openings, q, question) -> dict:
         drama_rewriter.dialogue_gender_issues(turns)
     if issues:
         raise ValueError("; ".join(issues))
-    qnorm = _norm(question)
-    for t in turns:
-        if qnorm and qnorm in _norm(t["text"]):
-            t["text"] = re.sub(re.escape(question), "", t["text"]).strip() or t["text"]
+    if _question_in_dialogue(turns, question):
+        raise _QuestionInDialogue("take-a-side question must not be written inside the dialogue")
     turns[-1]["text"] = turns[-1]["text"].rstrip() + " " + question
     script = "\n\n".join(t["text"] for t in turns)
     words = len(script.split())
@@ -211,6 +222,13 @@ def _passes(scores: dict) -> bool:
 
 def _write_once(story: dict, fix_notes: str = "", fmt: str = "narrative") -> dict:
     prompt = build_prompt(story, fix_notes, fmt)
+    draft = _call_model(prompt, config.SONNET_MODEL, config_drama.DRAMA_V3_MAX_TOKENS,
+                        "drama_writer_v3", story.get("id"))
+    try:
+        return normalize_draft(draft, fmt)
+    except _QuestionInDialogue:
+        logger.info("Story %s: question inside dialogue, one rewrite", story.get("id"))
+    prompt = build_prompt(story, (fix_notes or "") + QUESTION_REMINDER, fmt)
     draft = _call_model(prompt, config.SONNET_MODEL, config_drama.DRAMA_V3_MAX_TOKENS,
                         "drama_writer_v3", story.get("id"))
     return normalize_draft(draft, fmt)
