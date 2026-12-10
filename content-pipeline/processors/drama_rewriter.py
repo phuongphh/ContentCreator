@@ -539,9 +539,12 @@ def _rewrite_story(story_id: int, force_format: str | None = None) -> dict | Non
         if not already:
             assignment = {"sequence": assignment["sequence"], "format": force_format}
     narrative_format = assignment["format"] if assignment else "narrative"
-    if config_drama.DRAMA_V3_ENABLED and narrative_format == "narrative":
+    if config_drama.DRAMA_V3_ENABLED:
         from processors import drama_writer_v3
-        status, v3_result = drama_writer_v3.write_story_v3(story)
+        if narrative_format == "narrative":
+            status, v3_result = drama_writer_v3.write_story_v3(story)
+        else:
+            status, v3_result = drama_writer_v3.write_story_v3(story, narrative_format)
         if status == "retry":
             return None  # technical failure: stays pending for a later run
         if status != "approved":

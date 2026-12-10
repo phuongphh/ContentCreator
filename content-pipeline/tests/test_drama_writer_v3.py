@@ -33,6 +33,16 @@ def _draft(words=200, openings=None):
     }
 
 
+def _dlg_draft(fmt="conversation"):
+    d = _draft()
+    d.pop("script")
+    d["dialogue"] = [
+        {"speaker": "AB"[i % 2], "display_name": ("An", "Bình")[i % 2],
+         "gender": ("nữ", "nam")[i % 2], "text": "Câu %d. " % i + " ".join(["từ"] * 30)}
+        for i in range(6)]
+    return d
+
+
 GOOD = ({"opening": 8, "beats": 8, "turn": 8, "naturalness": 8, "best_opening_index": 1})
 BAD = ({"opening": 8, "beats": 5, "turn": 8, "naturalness": 8, "best_opening_index": 0})
 
@@ -134,6 +144,8 @@ class TestWriteStory(unittest.TestCase):
 
 
 class TestHook(unittest.TestCase):
+    story = TestWriteStory.story
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self._p = patch.object(db.config, "DB_PATH", os.path.join(self.tmp, "t.db"))
@@ -168,17 +180,60 @@ class TestHook(unittest.TestCase):
             self.assertIsNone(drama_rewriter.rewrite_story(self.sid))
         self.assertEqual(stories.get_story(self.sid)["status"], "pending")
 
-    def test_conversation_and_debate_use_legacy(self):
+    def test_dialogue_formats_v3(self):
         for fmt in ("conversation", "debate"):
+            stories.update_status(self.sid, "pending", rewritten_content=None)
+            replies = [_dlg_draft(fmt), dict(GOOD)]
             with patch.object(config_drama, "DRAMA_V3_ENABLED", True), \
+                 patch.object(w3, "_call_model", side_effect=replies):
+                st, res = w3.write_story_v3(self.story, fmt)
+            self.assertEqual(st, "approved")
+            self.assertEqual(res["narrative_format"], fmt)
+            self.assertEqual(len(res["dialogue"]), 6)
+            self.assertEqual(res["dialogue"][0]["speaker"], "A")
+            self.assertEqual(set(res["beats"]), set(w3.BEAT_KEYS))
+            self.assertEqual(len(res["opening_candidates"]), 3)
+            self.assertTrue(res["dialogue"][-1]["text"].endswith("con dâu hay mẹ chồng?"))
+            self.assertEqual(res["script"].count("con dâu hay mẹ chồng?"), 1)
+
+    def test_dialogue_critic_rewrite_and_drop(self):
+        for fmt in ("conversation", "debate"):
+            with patch.object(w3, "_call_model",
+                              side_effect=[_dlg_draft(), dict(BAD), _dlg_draft(), dict(GOOD)]):
+                self.assertEqual(w3.write_story_v3(self.story, fmt)[0], "approved")
+            with patch.object(w3, "_call_model",
+                              side_effect=[_dlg_draft(), dict(BAD), _dlg_draft(), dict(BAD)]), \
+                 patch("notifier.telegram_bot.send_alert") as alert:
+                self.assertEqual(w3.write_story_v3(self.story, fmt), ("dropped", None))
+            alert.assert_not_called()
+
+    def test_dialogue_saved_in_stock(self):
+        for fmt in ("conversation", "debate"):
+            stories.update_status(self.sid, "pending", rewritten_content=None)
+            with patch.object(config_drama, "DRAMA_V3_ENABLED", True), \
+                 patch.object(w3, "_call_model",
+                              side_effect=[_dlg_draft(), dict(GOOD)]), \
+                 patch.object(drama_rewriter, "select_narrative",
+                              return_value={"sequence": 5, "format": fmt}), \
+                 patch.object(drama_rewriter, "save_narrative") as save:
+                out = drama_rewriter.rewrite_story(self.sid)
+            self.assertEqual(out["narrative_format"], fmt)
+            self.assertEqual(save.call_args[0][1], "approved")
+            self.assertEqual(save.call_args[0][3]["sequence"], 5)
+
+    def test_switch_off_dialogue_uses_legacy(self):
+        for fmt in ("conversation", "debate"):
+            with patch.object(config_drama, "DRAMA_V3_ENABLED", False), \
                  patch.object(drama_rewriter, "select_narrative",
                               return_value={"sequence": 5, "format": fmt}), \
                  patch.object(w3, "write_story_v3") as v3, \
+                 patch.object(w3, "critique") as crit, \
                  patch.object(drama_rewriter.anthropic, "Anthropic",
                               side_effect=RuntimeError("legacy")):
                 with self.assertRaises(RuntimeError):
                     drama_rewriter.rewrite_story(self.sid)
             v3.assert_not_called()
+            crit.assert_not_called()
 
     def test_narrative_v3_keeps_format(self):
         res = {"title": "t"}
