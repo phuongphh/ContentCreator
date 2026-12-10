@@ -43,8 +43,10 @@ def _dlg_draft(fmt="conversation"):
     return d
 
 
-GOOD = ({"opening": 8, "beats": 8, "turn": 8, "naturalness": 8, "best_opening_index": 1})
-BAD = ({"opening": 8, "beats": 5, "turn": 8, "naturalness": 8, "best_opening_index": 0})
+GOOD = ({"opening": 8, "beats": 8, "turn": 8, "naturalness": 8, "best_opening_index": 1,
+         "fixes": []})
+BAD = ({"opening": 8, "beats": 5, "turn": 8, "naturalness": 8, "best_opening_index": 0,
+        "fixes": ["sửa A", "sửa B", "sửa C"]})
 
 
 class TestNormalize(unittest.TestCase):
@@ -105,12 +107,65 @@ class TestWriteStory(unittest.TestCase):
         self.assertIn("bình luận X", prompts[0])
         self.assertEqual(res["hook"], "Bạn sẽ làm gì khi bị nhốt?")
 
-    def test_ac3_rewrite_once_then_pass(self):
-        replies = [_draft(), dict(BAD), _draft(), dict(GOOD)]
-        with patch.object(w3, "_call_model", side_effect=replies) as m:
-            status, _ = w3.write_story_v3(self.story)
+    def test_ac1_fixes_verbatim_and_truncated(self):
+        prompts = []
+        bad = dict(BAD)
+        bad["fixes"] = ["một", "hai", "ba", "bốn", "năm"]
+        replies = [_draft(), bad, _draft(), dict(GOOD)]
+
+        def fake(prompt, model, max_tokens, label, sid):
+            prompts.append(prompt)
+            return replies[len(prompts) - 1]
+        with patch.object(w3, "_call_model", side_effect=fake):
+            status, res = w3.write_story_v3(self.story)
         self.assertEqual(status, "approved")
-        self.assertEqual(m.call_count, 4)
+        for note in ("một", "hai", "ba"):
+            self.assertIn(note, prompts[2])
+        self.assertNotIn("bốn", prompts[2])
+        self.assertEqual(len(prompts), 4)
+
+    def test_ac2_low_scores_approved_and_stored(self):
+        low = {"opening": 3, "beats": 3, "turn": 3, "naturalness": 3, "best_opening_index": 0,
+               "fixes": ["x", "y"]}
+        with patch.object(w3, "_call_model", side_effect=[_draft(), low, _draft(), dict(low)]):
+            status, res = w3.write_story_v3(self.story)
+        self.assertEqual(status, "approved")
+        self.assertEqual(set(res["critic_scores"]), set(w3.SCORE_KEYS))
+        self.assertEqual(res["critic_fixes"], ["x", "y"])
+
+    def test_ac3_keeps_higher_average(self):
+        first = {"opening": 5, "beats": 5, "turn": 5, "naturalness": 5, "best_opening_index": 0,
+                 "fixes": ["f"]}
+        second = {"opening": 8, "beats": 7, "turn": 8, "naturalness": 7, "best_opening_index": 0,
+                  "fixes": []}
+        d1, d2 = _draft(), _draft()
+        d1["title"], d2["title"] = "Bản 1", "Bản 2"
+        with patch.object(w3, "_call_model", side_effect=[d1, first, d2, second]):
+            self.assertEqual(w3.write_story_v3(self.story)[1]["title"], "Bản 2")
+        d1, d2 = _draft(), _draft()
+        d1["title"], d2["title"] = "Bản 1", "Bản 2"
+        with patch.object(w3, "_call_model", side_effect=[d1, second, d2, first]):
+            self.assertEqual(w3.write_story_v3(self.story)[1]["title"], "Bản 1")
+
+    def test_ac4_drop_threshold(self):
+        low = {"opening": 3, "beats": 3, "turn": 3, "naturalness": 3, "best_opening_index": 0,
+               "fixes": []}
+        self.assertEqual(config_drama.DRAMA_V3_DROP_THRESHOLD, 0)
+        with patch.object(config_drama, "DRAMA_V3_DROP_THRESHOLD", 5.0), \
+             patch.object(w3, "_call_model", side_effect=[_draft(), low, _draft(), dict(low)]):
+            status, res = w3.write_story_v3(self.story)
+        self.assertEqual(status, "needs_review")
+        self.assertIsNotNone(res)
+
+    def test_ac5_v2_prompts_exist_v1_kept(self):
+        base = os.path.join(os.path.dirname(__file__), "..", "prompts", "drama")
+        for n in ("critic_v3", "writer_v3", "writer_v3_conversation", "writer_v3_debate"):
+            self.assertTrue(os.path.exists(os.path.join(base, n + ".v2.txt")))
+            self.assertTrue(os.path.exists(os.path.join(base, n + ".v1.txt")))
+        self.assertNotIn("fixes", open(os.path.join(base, "critic_v3.v1.txt"),
+                                       encoding="utf-8").read())
+        self.assertIn("fixes", open(os.path.join(base, "critic_v3.v2.txt"),
+                                    encoding="utf-8").read())
 
     def test_technical_failure_is_retry(self):
         with patch.object(w3, "_call_model", side_effect=RuntimeError("net")), \
@@ -127,20 +182,12 @@ class TestWriteStory(unittest.TestCase):
             status, _ = w3.write_story_v3(self.story)
         self.assertEqual(status, "retry")
 
-    def test_second_critic_failure_is_retry(self):
+    def test_second_critic_failure_keeps_first_draft(self):
         replies = [_draft(), dict(BAD), _draft(), RuntimeError("net")]
         with patch.object(w3, "_call_model", side_effect=replies):
-            status, _ = w3.write_story_v3(self.story)
-        self.assertEqual(status, "retry")
-
-    def test_ac3_drop_after_second_failure(self):
-        replies = [_draft(), dict(BAD), _draft(), dict(BAD)]
-        with patch.object(w3, "_call_model", side_effect=replies), \
-             patch("notifier.telegram_bot.send_alert") as alert:
             status, res = w3.write_story_v3(self.story)
-        self.assertEqual(status, "dropped")
-        self.assertIsNone(res)
-        alert.assert_not_called()
+        self.assertEqual(status, "approved")
+        self.assertIsNotNone(res)
 
 
 class TestHook(unittest.TestCase):
@@ -159,7 +206,7 @@ class TestHook(unittest.TestCase):
     def tearDown(self):
         self._p.stop()
 
-    def test_v3_on_approved_and_dropped(self):
+    def test_v3_on_approved_and_needs_review(self):
         with patch.object(config_drama, "DRAMA_V3_ENABLED", True), \
              patch.object(drama_rewriter, "select_narrative", return_value=None), \
              patch.object(w3, "write_story_v3", return_value=("approved", {"title": "t"})):
@@ -168,10 +215,10 @@ class TestHook(unittest.TestCase):
         stories.update_status(self.sid, "pending")
         with patch.object(config_drama, "DRAMA_V3_ENABLED", True), \
              patch.object(drama_rewriter, "select_narrative", return_value=None), \
-             patch.object(w3, "write_story_v3", return_value=("dropped", None)), \
+             patch.object(w3, "write_story_v3", return_value=("needs_review", {"title": "t"})), \
              patch("notifier.telegram_bot.send_alert") as alert:
             self.assertIsNone(drama_rewriter.rewrite_story(self.sid))
-        self.assertEqual(stories.get_story(self.sid)["status"], "rejected")
+        self.assertEqual(stories.get_story(self.sid)["status"], "needs_review")
         alert.assert_not_called()
         stories.update_status(self.sid, "pending")
         with patch.object(config_drama, "DRAMA_V3_ENABLED", True), \
@@ -204,7 +251,7 @@ class TestHook(unittest.TestCase):
             with patch.object(w3, "_call_model",
                               side_effect=[_dlg_draft(), dict(BAD), _dlg_draft(), dict(BAD)]), \
                  patch("notifier.telegram_bot.send_alert") as alert:
-                self.assertEqual(w3.write_story_v3(self.story, fmt), ("dropped", None))
+                self.assertEqual(w3.write_story_v3(self.story, fmt)[0], "approved")
             alert.assert_not_called()
 
     def test_question_in_dialogue_rewrite_once(self):

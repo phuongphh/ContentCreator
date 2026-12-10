@@ -1,0 +1,8 @@
+Bạn là biên tập viên khó tính. Chấm bản nháp kịch bản drama sau, mỗi tiêu chí trên thang 10: opening (câu mở), beats (5 nhịp rõ ràng, giấu thông tin tới bước ngoặt), turn (bước ngoặt/cái giá), naturalness (văn nói tự nhiên). Chọn câu mở đầu tốt nhất bằng chỉ số 0-2.
+
+Ngoài điểm, đưa ra TỐI ĐA 3 chỉ dẫn sửa cụ thể, ngắn gọn, hành động được (ví dụ: "Đổi câu mở thành lời thú nhận ngắn dưới 12 từ"). Không nêu tên tiêu chí chung chung; nêu việc cần làm.
+
+BẢN NHÁP:
+{{DRAFT}}
+
+Chỉ trả về MỘT JSON: {"opening": 0, "beats": 0, "turn": 0, "naturalness": 0, "best_opening_index": 0, "fixes": ["", "", ""]}

@@ -90,7 +90,7 @@ def _body_of(story: dict) -> str:
 
 def build_prompt(story: dict, fix_notes: str = "", fmt: str = "narrative") -> str:
     name = "writer_v3" if fmt == "narrative" else "writer_v3_%s" % fmt
-    template = load_prompt("drama", name, version="v1")
+    template = load_prompt("drama", name, version="v2")
     skeleton = json.dumps(_skeleton_of(story), ensure_ascii=False)
     return render(
         template,
@@ -203,9 +203,9 @@ def _normalize_dialogue(draft, fmt, beats, openings, q, question) -> dict:
     }
 
 
-def critique(result: dict, story_id=None) -> tuple[dict, int]:
-    """One cheap critic call. Returns (scores, best_opening_index)."""
-    template = load_prompt("drama", "critic_v3", version="v1")
+def critique(result: dict, story_id=None) -> tuple[dict, int, list]:
+    """One cheap critic call. Returns (scores, best_opening_index, fixes<=3)."""
+    template = load_prompt("drama", "critic_v3", version="v2")
     prompt = render(template, DRAFT=json.dumps(
         {k: result[k] for k in ("beats", "opening_candidates", "script")}, ensure_ascii=False))
     reply = _call_model(prompt, config_drama.DRAMA_V3_CRITIC_MODEL,
@@ -213,11 +213,22 @@ def critique(result: dict, story_id=None) -> tuple[dict, int]:
     scores = {k: float(reply.get(k, 0)) for k in SCORE_KEYS}
     idx = reply.get("best_opening_index", 0)
     idx = idx if isinstance(idx, int) and 0 <= idx < 3 else 0
-    return scores, idx
+    raw_fixes = reply.get("fixes")
+    fixes = []
+    if isinstance(raw_fixes, list):
+        fixes = [str(f).strip() for f in raw_fixes if isinstance(f, str) and f.strip()][:3]
+    return scores, idx, fixes
 
 
-def _passes(scores: dict) -> bool:
-    return all(v >= config_drama.DRAMA_V3_MIN_SCORE for v in scores.values())
+def _avg(scores: dict) -> float:
+    return sum(scores.values()) / len(scores) if scores else 0.0
+
+
+def _fix_notes(fixes: list) -> str:
+    if not fixes:
+        return ""
+    lines = "\n".join("%d. %s" % (i + 1, f) for i, f in enumerate(fixes))
+    return "\nSửa đúng theo các chỉ dẫn sau (nguyên văn):\n%s\n" % lines
 
 
 def _write_once(story: dict, fix_notes: str = "", fmt: str = "narrative") -> dict:
@@ -235,31 +246,44 @@ def _write_once(story: dict, fix_notes: str = "", fmt: str = "narrative") -> dic
 
 
 def write_story_v3(story: dict, fmt: str = "narrative") -> tuple[str, dict | None]:
-    """Returns ('approved', result), ('dropped', None) or ('retry', None). Never notifies.
+    """Returns ('approved'|'needs_review', result) or ('retry', None). Never notifies.
 
-    'dropped' only when a critic score was obtained and is still too low after the
-    single rewrite; any technical failure on the final attempt gives 'retry'.
+    A structurally valid draft is approved after at most one critic-instruction-driven
+    rewrite; the higher-average draft is kept. 'needs_review' only when a positive
+    drop threshold is set and the kept draft's average is below it. Technical failure
+    with no scored draft gives 'retry'.
     """
     notes = ""
-    technical = False
+    best = None  # (avg, result, scores, idx, fixes)
+    fixes: list = []
     for attempt in range(2):
-        technical = False
         try:
             result = _write_once(story, notes, fmt)
-            scores, idx = critique(result, story.get("id"))
+            scores, idx, new_fixes = critique(result, story.get("id"))
         except Exception as e:  # noqa: BLE001
             logger.warning("Story %s v3 attempt %d failed: %s", story.get("id"), attempt + 1, e)
-            notes = "\nLần trước bị lỗi: %s. Sửa lại.\n" % e
-            technical = True
+            if best is None:
+                notes = "\nLần trước bị lỗi: %s. Sửa lại.\n" % e
             continue
-        if _passes(scores):
-            result["hook"] = result["opening_candidates"][idx]["text"]
-            result["critic_scores"] = scores
-            return "approved", result
-        weak = [k for k, v in scores.items() if v < config_drama.DRAMA_V3_MIN_SCORE]
-        notes = "\nLần trước điểm thấp ở: %s. Viết lại tốt hơn.\n" % ", ".join(weak)
-    if technical:
+        cand = (_avg(scores), result, scores, idx, new_fixes)
+        if best is None:
+            best = cand
+            fixes = new_fixes
+            notes = _fix_notes(new_fixes)
+        elif cand[0] > best[0]:
+            best = cand
+        if attempt == 0 and not fixes and False:
+            break
+    if best is None:
         logger.info("Story %s v3 left pending after technical failure", story.get("id"))
         return "retry", None
-    logger.info("Story %s dropped by v3 critic", story.get("id"))
-    return "dropped", None
+    avg, result, scores, idx, kept_fixes = best
+    result["hook"] = result["opening_candidates"][idx]["text"]
+    result["critic_scores"] = scores
+    result["critic_fixes"] = kept_fixes
+    threshold = config_drama.DRAMA_V3_DROP_THRESHOLD
+    if threshold > 0 and avg < threshold:
+        logger.info("Story %s v3 below drop threshold (%.2f<%.2f): needs_review",
+                    story.get("id"), avg, threshold)
+        return "needs_review", result
+    return "approved", result
