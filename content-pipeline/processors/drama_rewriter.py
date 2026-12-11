@@ -547,8 +547,12 @@ def _rewrite_story(story_id: int, force_format: str | None = None) -> dict | Non
             status, v3_result = drama_writer_v3.write_story_v3(story, narrative_format)
         if status == "retry":
             return None  # technical failure: stays pending for a later run
+        if status == "needs_review":
+            # Below the optional drop threshold: keep for review, never permanently reject.
+            update_status(story_id, "needs_review",
+                          rewritten_content=json.dumps(v3_result, ensure_ascii=False))
+            return None
         if status != "approved":
-            update_status(story_id, "rejected")  # dropped silently: no notification
             return None
         if assignment:
             v3_result["narrative_format"] = narrative_format
