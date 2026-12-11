@@ -28,7 +28,7 @@ def _draft(words=200, openings=None):
         "beats": {"opening": "a", "context": "b", "escalation": ["c", "d"],
                   "turn": "e", "ending": "f"},
         "script": " ".join(["từ"] * words),
-        "question": {"text": "Bạn chọn phe nào:", "option_a": "con dâu", "option_b": "mẹ chồng"},
+        "question": {"text": "Bạn chọn phe con dâu hay mẹ chồng?"},
         "thumbnail_prompt": "ảnh", "tags": ["#drama"],
     }
 
@@ -55,6 +55,47 @@ class TestNormalize(unittest.TestCase):
         self.assertEqual(set(r["beats"]), set(w3.BEAT_KEYS))
         self.assertTrue(r["script"].endswith("con dâu hay mẹ chồng?"))
         self.assertEqual(r["vn_commentary"], "")
+        self.assertEqual(r["question"]["text"], "Bạn chọn phe con dâu hay mẹ chồng?")
+
+    def test_ac2_question_too_long_or_no_mark(self):
+        d = _draft()
+        d["question"] = {"text": " ".join(["từ"] * 20) + " hay không?"}
+        with self.assertRaises(ValueError):
+            w3.normalize_draft(d)
+        d = _draft()
+        d["question"] = {"text": "Bạn chọn con dâu hay mẹ chồng"}
+        with self.assertRaises(ValueError):
+            w3.normalize_draft(d)
+
+    def test_ac3_model_closing_question_removed(self):
+        d = _draft()
+        d["script"] = d["script"] + ". Các bạn nghĩ sao về chuyện này?"
+        r = w3.normalize_draft(d)
+        self.assertEqual(r["script"].count("?"), 1)
+        self.assertNotIn("nghĩ sao", r["script"])
+        self.assertTrue(r["script"].endswith("con dâu hay mẹ chồng?"))
+
+    def test_ac4_filter_fixes(self):
+        self.assertEqual(w3.filter_fixes(["Thêm câu mở thứ 4", "Bỏ câu hỏi cuối",
+                                          "Đổi câu mở ngắn hơn"]), ["Đổi câu mở ngắn hơn"])
+        base = os.path.join(os.path.dirname(__file__), "..", "prompts", "drama")
+        t = open(os.path.join(base, "critic_v3.v3.txt"), encoding="utf-8").read()
+        self.assertIn("QUY TẮC CỐ ĐỊNH", t)
+        self.assertIn("KHÔNG đưa chỉ dẫn mâu thuẫn", t)
+
+    def test_ac5_rewrite_rejection_logged(self):
+        story = {"id": 77, "raw_content": "x", "metadata": {}}
+        bad = _draft(words=50)
+        with patch.object(w3, "_call_model", side_effect=[_draft(), dict(BAD), bad]), \
+             self.assertLogs(w3.logger, level="WARNING") as cm:
+            w3.write_story_v3(story)
+        self.assertTrue(any("rewrite rejected" in m and "77" in m for m in cm.output))
+
+    def test_ac6_new_prompts_exist(self):
+        base = os.path.join(os.path.dirname(__file__), "..", "prompts", "drama")
+        for n in ("writer_v3.v4", "writer_v3_conversation.v4", "writer_v3_debate.v4",
+                  "critic_v3.v3"):
+            self.assertTrue(os.path.exists(os.path.join(base, n + ".txt")))
 
     def test_word_bounds(self):
         with self.assertRaises(ValueError):
@@ -67,6 +108,7 @@ class TestNormalize(unittest.TestCase):
         d = _draft()
         q = "Bạn chọn phe nào: con dâu hay mẹ chồng?"
         d["script"] = d["script"] + " " + q
+        d["question"] = {"text": q}
         r = w3.normalize_draft(d)
         self.assertEqual(r["script"].count(q), 1)
         self.assertTrue(r["script"].endswith(q))
@@ -292,7 +334,7 @@ class TestHook(unittest.TestCase):
 
     def test_question_in_dialogue_rewrite_once(self):
         bad = _dlg_draft()
-        bad["dialogue"][2]["text"] += " BẠN CHỌN PHE NÀO con dâu, hay mẹ chồng"
+        bad["dialogue"][2]["text"] += " Bạn chọn phe con dâu hay mẹ chồng?"
         prompts = []
 
         def fake(prompt, model, max_tokens, label, sid):
@@ -308,7 +350,7 @@ class TestHook(unittest.TestCase):
 
     def test_question_in_dialogue_twice_is_retry(self):
         bad = _dlg_draft()
-        bad["dialogue"][2]["text"] += " Bạn chọn phe nào con dâu hay mẹ chồng"
+        bad["dialogue"][2]["text"] += " Bạn chọn phe con dâu hay mẹ chồng?"
         with patch.object(w3, "_call_model", side_effect=[bad, bad, bad, bad]), \
              patch("notifier.telegram_bot.send_alert") as alert:
             st, res = w3.write_story_v3(self.story, "debate")

@@ -25,6 +25,25 @@ SCORE_KEYS = ("opening", "beats", "turn", "naturalness")
 V3_HARD_MIN_WORDS = 120
 V3_HARD_MAX_WORDS = 320
 BODY_MAX_CHARS = 3000
+QUESTION_MAX_WORDS = 20
+_CONTRADICTING_FIX = re.compile(
+    r"(4\s*th|fourth|thứ\s*4|thứ\s*tư|bốn\s+câu\s+mở|4\s+(câu|opening)|"
+    r"\b[2-9]\s+(câu\s+mở|opening)|bỏ\s+câu\s+hỏi|xoá\s+câu\s+hỏi|xóa\s+câu\s+hỏi|"
+    r"remove\s+the\s+question|bỏ\s+(phần\s+)?(cta|kết\s+câu\s+hỏi)|"
+    r"\d+\s*(từ|words)|rút\s+gọn\s+xuống|kéo\s+dài\s+thêm|đổi\s+(định\s+dạng|format)|"
+    r"chuyển\s+(sang|thành)\s+(hội\s+thoại|tranh\s+luận|kể\s+chuyện)|change\s+(the\s+)?format)",
+    re.IGNORECASE)
+
+
+def filter_fixes(fixes: list) -> list:
+    """Drop fix notes that contradict the fixed rules of the script."""
+    kept = []
+    for f in fixes:
+        if _CONTRADICTING_FIX.search(f):
+            logger.info("Dropping critic fix contradicting fixed rules: %s", f)
+        else:
+            kept.append(f)
+    return kept
 
 
 def _trim_middle(text: str, max_chars: int) -> str:
@@ -102,7 +121,7 @@ def _first_draft_block(first_draft: dict | None) -> str:
 def build_prompt(story: dict, fix_notes: str = "", fmt: str = "narrative",
                  first_draft: dict | None = None) -> str:
     name = "writer_v3" if fmt == "narrative" else "writer_v3_%s" % fmt
-    template = load_prompt("drama", name, version="v3")
+    template = load_prompt("drama", name, version="v4")
     skeleton = json.dumps(_skeleton_of(story), ensure_ascii=False)
     return render(
         template,
@@ -130,20 +149,25 @@ def normalize_draft(draft: dict, fmt: str = "narrative") -> dict:
     if len(openings) != 3 or len({_norm(o["type"]) for o in openings}) != 3:
         raise ValueError("need exactly 3 opening candidates of 3 distinct types")
     q = draft.get("question") or {}
-    if not all(isinstance(q.get(k), str) and q[k].strip() for k in ("text", "option_a", "option_b")):
-        raise ValueError("question needs text and two options")
+    if not isinstance(q, dict) or not isinstance(q.get("text"), str) or not q["text"].strip():
+        raise ValueError("question needs a sentence in text")
+    q = dict(q)
+    for k in ("option_a", "option_b"):
+        q[k] = q[k].strip() if isinstance(q.get(k), str) else ""
+    question = q["text"].strip()
+    if len(question.split()) > QUESTION_MAX_WORDS:
+        raise ValueError("question has more than %d words" % QUESTION_MAX_WORDS)
+    if not question.endswith("?"):
+        raise ValueError("question must end with a question mark")
     script = str(draft.get("script") or "").strip()
     if not draft.get("title") or not draft.get("tags"):
         raise ValueError("title and tags required")
-    question = "%s %s hay %s?" % (q["text"].strip().rstrip("?"), q["option_a"].strip(),
-                                    q["option_b"].strip())
     if fmt != "narrative":
         return _normalize_dialogue(draft, fmt, beats, openings, q, question)
     # The question appears exactly once, at the end: strip any copy the model left in the body.
     script = script.replace(question, "").strip()
-    qtext = q["text"].strip().rstrip("?")
     sentences = re.split(r"(?<=[.!?])\s+", script)
-    if sentences and sentences[-1].endswith("?") and _norm(qtext) in _norm(sentences[-1]):
+    if sentences and sentences[-1].endswith("?"):
         script = " ".join(sentences[:-1]).strip()
     composed = script + "\n\n" + question
     words = len(composed.split())
@@ -160,8 +184,7 @@ def normalize_draft(draft: dict, fmt: str = "narrative") -> dict:
         "tags": list(draft["tags"]),
         "beats": beats,
         "opening_candidates": openings,
-        "question": {"text": q["text"].strip(), "option_a": q["option_a"].strip(),
-                     "option_b": q["option_b"].strip()},
+        "question": {"text": question, "option_a": q["option_a"], "option_b": q["option_b"]},
         "narrative_format": "narrative",
         "v3": True,
     }
@@ -209,8 +232,7 @@ def _normalize_dialogue(draft, fmt, beats, openings, q, question) -> dict:
         "tags": list(draft["tags"]),
         "beats": beats,
         "opening_candidates": openings,
-        "question": {"text": q["text"].strip(), "option_a": q["option_a"].strip(),
-                     "option_b": q["option_b"].strip()},
+        "question": {"text": question, "option_a": q["option_a"], "option_b": q["option_b"]},
         "narrative_format": fmt,
         "v3": True,
     }
@@ -218,7 +240,7 @@ def _normalize_dialogue(draft, fmt, beats, openings, q, question) -> dict:
 
 def critique(result: dict, story_id=None) -> tuple[dict, int, list]:
     """One cheap critic call. Returns (scores, best_opening_index, fixes<=3)."""
-    template = load_prompt("drama", "critic_v3", version="v2")
+    template = load_prompt("drama", "critic_v3", version="v3")
     prompt = render(template, DRAFT=json.dumps(
         {k: result[k] for k in ("beats", "opening_candidates", "script")}, ensure_ascii=False))
     reply = _call_model(prompt, config_drama.DRAMA_V3_CRITIC_MODEL,
@@ -234,7 +256,8 @@ def critique(result: dict, story_id=None) -> tuple[dict, int, list]:
     raw_fixes = reply.get("fixes")
     fixes = []
     if isinstance(raw_fixes, list):
-        fixes = [str(f).strip() for f in raw_fixes if isinstance(f, str) and f.strip()][:3]
+        fixes = filter_fixes(
+            [str(f).strip() for f in raw_fixes if isinstance(f, str) and f.strip()])[:3]
     return scores, idx, fixes
 
 
@@ -281,6 +304,8 @@ def write_story_v3(story: dict, fmt: str = "narrative") -> tuple[str, dict | Non
             scores, idx, new_fixes = critique(result, story.get("id"))
         except Exception as e:  # noqa: BLE001
             logger.warning("Story %s v3 attempt %d failed: %s", story.get("id"), attempt + 1, e)
+            if attempt > 0 or best is not None:
+                logger.warning("Story %s v3 rewrite rejected: %s", story.get("id"), e)
             if best is None:
                 notes = "\nLần trước bị lỗi: %s. Sửa lại.\n" % e
             continue
@@ -291,6 +316,9 @@ def write_story_v3(story: dict, fmt: str = "narrative") -> tuple[str, dict | Non
             notes = _fix_notes(new_fixes)
         elif cand[0] > best[0]:
             best = cand
+        else:
+            logger.warning("Story %s v3 rewrite rejected: average %.2f not higher than kept %.2f",
+                           story.get("id"), cand[0], best[0])
         if attempt == 0 and not fixes and False:
             break
     if best is None:

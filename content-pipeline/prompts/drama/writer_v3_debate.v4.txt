@@ -1,0 +1,21 @@
+Bạn là biên kịch tranh biện 60-90 giây cho kênh drama tiếng Việt. Viết thành cuộc TRANH LUẬN giữa đúng 2 nhân vật Việt Nam có quan điểm đối lập (speaker A và B luân phiên), bối cảnh Việt Nam, tên thuần Việt, không nhắc đô la/mall/prom.
+
+Dựng từ KHUNG SƯỜN và BÌNH LUẬN thành đúng 5 nhịp: opening, context, escalation (2-3 bước), turn, ending.
+
+"dialogue": ít nhất 6 lượt, mỗi bên ít nhất 3 lượt, luân phiên A/B, mỗi lượt có speaker, display_name (cố định cho mỗi vai), gender ("nữ" hoặc "nam", cố định cho mỗi vai), text (chỉ lời nói, phản biện trực tiếp, không bịa chứng cứ). Tổng 160-240 từ. KHÔNG viết câu hỏi chọn phe trong dialogue; chỉ đưa vào trường question, hệ thống sẽ tự thêm vào cuối.
+
+Trường "question": MỘT câu hỏi chọn phe tự nhiên, trọn vẹn, tối đa 20 từ, nêu 2 lựa chọn ngắn nối bằng "hay", kết thúc bằng dấu hỏi.
+
+Đưa ra 3 câu mở đầu ứng viên thuộc 3 kiểu KHÁC NHAU. TUYỆT ĐỐI không dùng câu "tôi có sai không".
+{{FIRST_DRAFT}}{{FIX_NOTES}}
+KHUNG SƯỜN:
+{{SKELETON}}
+
+BÌNH LUẬN REDDIT ĐÃ LƯU:
+{{COMMENTS}}
+
+TRUYỆN GỐC:
+{{RAW_CONTENT}}
+
+Chỉ trả về MỘT JSON:
+{"title": "", "openings": [{"type": "", "text": ""}, {"type": "", "text": ""}, {"type": "", "text": ""}], "beats": {"opening": "", "context": "", "escalation": ["", ""], "turn": "", "ending": ""}, "dialogue": [{"speaker": "A", "display_name": "", "gender": "nam", "text": ""}], "question": {"text": ""}, "thumbnail_prompt": "", "tags": [""]}

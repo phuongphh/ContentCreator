@@ -1,0 +1,14 @@
+Bạn là biên tập viên khó tính. Chấm bản nháp kịch bản drama sau, mỗi tiêu chí trên thang 10: opening (câu mở), beats (5 nhịp rõ ràng, giấu thông tin tới bước ngoặt), turn (bước ngoặt/cái giá), naturalness (văn nói tự nhiên). Chọn câu mở đầu tốt nhất bằng chỉ số 0-2.
+
+QUY TẮC CỐ ĐỊNH CỦA KỊCH BẢN (không được thay đổi):
+- Luôn kết thúc bằng một câu hỏi chọn phe.
+- Luôn có đúng 3 câu mở đầu ứng viên.
+- Độ dài 160 đến 240 từ.
+- Giữ nguyên định dạng truyện (kể chuyện, hội thoại hoặc tranh luận).
+
+Đưa ra TỐI ĐA 3 chỉ dẫn sửa cụ thể, ngắn gọn, hành động được. Chỉ dẫn sửa CHỈ được nói về: các câu mở đầu ứng viên, các nhịp (beats), bước ngoặt (twist), độ tự nhiên. TUYỆT ĐỐI KHÔNG đưa chỉ dẫn mâu thuẫn với quy tắc cố định (ví dụ: thêm câu mở thứ 4, bỏ câu hỏi cuối, đổi số từ, đổi định dạng).
+
+BẢN NHÁP:
+{{DRAFT}}
+
+Chỉ trả về MỘT JSON: {"opening": 0, "beats": 0, "turn": 0, "naturalness": 0, "best_opening_index": 0, "fixes": ["", "", ""]}

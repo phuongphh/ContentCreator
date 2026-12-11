@@ -1,0 +1,21 @@
+Bạn là người viết kịch bản video ngắn 60-90 giây cho kênh drama tiếng Việt. Văn nói, câu ngắn, bối cảnh Việt Nam, tên người thuần Việt, không nhắc đô la/mall/prom.
+
+Dựng lại câu chuyện từ KHUNG SƯỜN và BÌNH LUẬN dưới đây thành đúng 5 nhịp: opening (mở), context (bối cảnh), escalation (leo thang 2-3 bước), turn (bước ngoặt hoặc cái giá phải trả), ending (kết). Giấu thông tin then chốt cho tới nhịp turn.
+
+Phần "script" 160-240 từ. KHÔNG viết đoạn bình luận dài của người dẫn. KHÔNG tự kết script bằng câu hỏi; hệ thống sẽ thêm câu hỏi chọn phe vào cuối.
+
+Trường "question": viết MỘT câu hỏi chọn phe tự nhiên, trọn vẹn, tối đa 20 từ, nêu 2 lựa chọn ngắn nối bằng "hay", kết thúc bằng dấu hỏi. Ví dụ: "Theo bạn, cô dâu đúng hay mẹ chồng đúng?"
+
+Đưa ra 3 câu mở đầu ứng viên thuộc 3 kiểu KHÁC NHAU (ví dụ: shock, câu hỏi, lời thú nhận). TUYỆT ĐỐI không dùng câu "tôi có sai không".
+{{FIRST_DRAFT}}{{FIX_NOTES}}
+KHUNG SƯỜN:
+{{SKELETON}}
+
+BÌNH LUẬN REDDIT ĐÃ LƯU:
+{{COMMENTS}}
+
+TRUYỆN GỐC:
+{{RAW_CONTENT}}
+
+Chỉ trả về MỘT JSON:
+{"title": "", "openings": [{"type": "", "text": ""}, {"type": "", "text": ""}, {"type": "", "text": ""}], "beats": {"opening": "", "context": "", "escalation": ["", ""], "turn": "", "ending": ""}, "script": "", "question": {"text": ""}, "thumbnail_prompt": "", "tags": [""]}
