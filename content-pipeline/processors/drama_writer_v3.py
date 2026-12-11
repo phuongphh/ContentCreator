@@ -88,15 +88,28 @@ def _body_of(story: dict) -> str:
     return _trim_middle(raw.split("\n\n---\nTOP COMMENTS FROM REDDIT:", 1)[0], BODY_MAX_CHARS)
 
 
-def build_prompt(story: dict, fix_notes: str = "", fmt: str = "narrative") -> str:
+def _first_draft_block(first_draft: dict | None) -> str:
+    if not first_draft:
+        return ""
+    body = first_draft.get("dialogue") or first_draft.get("script")
+    payload = {"body": body, "opening_candidates": first_draft.get("opening_candidates"),
+               "beats": first_draft.get("beats")}
+    return ("\nĐÂY LÀ BẢN NHÁP ĐẦU TIÊN (toàn bộ):\n%s\n"
+            "Hãy SỬA bản nháp này theo các chỉ dẫn bên dưới, GIỮ NGUYÊN mọi phần mà "
+            "chỉ dẫn không nhắc tới.\n") % json.dumps(payload, ensure_ascii=False)
+
+
+def build_prompt(story: dict, fix_notes: str = "", fmt: str = "narrative",
+                 first_draft: dict | None = None) -> str:
     name = "writer_v3" if fmt == "narrative" else "writer_v3_%s" % fmt
-    template = load_prompt("drama", name, version="v2")
+    template = load_prompt("drama", name, version="v3")
     skeleton = json.dumps(_skeleton_of(story), ensure_ascii=False)
     return render(
         template,
         SKELETON=skeleton,
         COMMENTS=_comments_of(story) or "(không có)",
         RAW_CONTENT=_body_of(story),
+        FIRST_DRAFT=_first_draft_block(first_draft),
         FIX_NOTES=fix_notes,
     )
 
@@ -210,7 +223,12 @@ def critique(result: dict, story_id=None) -> tuple[dict, int, list]:
         {k: result[k] for k in ("beats", "opening_candidates", "script")}, ensure_ascii=False))
     reply = _call_model(prompt, config_drama.DRAMA_V3_CRITIC_MODEL,
                         config_drama.DRAMA_V3_CRITIC_MAX_TOKENS, "drama_critic_v3", story_id)
-    scores = {k: float(reply.get(k, 0)) for k in SCORE_KEYS}
+    scores = {}
+    for k in SCORE_KEYS:
+        v = reply.get(k)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 1 <= v <= 10:
+            raise ValueError("critic score %r invalid: %r" % (k, v))
+        scores[k] = float(v)
     idx = reply.get("best_opening_index", 0)
     idx = idx if isinstance(idx, int) and 0 <= idx < 3 else 0
     raw_fixes = reply.get("fixes")
@@ -231,15 +249,16 @@ def _fix_notes(fixes: list) -> str:
     return "\nSửa đúng theo các chỉ dẫn sau (nguyên văn):\n%s\n" % lines
 
 
-def _write_once(story: dict, fix_notes: str = "", fmt: str = "narrative") -> dict:
-    prompt = build_prompt(story, fix_notes, fmt)
+def _write_once(story: dict, fix_notes: str = "", fmt: str = "narrative",
+                first_draft: dict | None = None) -> dict:
+    prompt = build_prompt(story, fix_notes, fmt, first_draft)
     draft = _call_model(prompt, config.SONNET_MODEL, config_drama.DRAMA_V3_MAX_TOKENS,
                         "drama_writer_v3", story.get("id"))
     try:
         return normalize_draft(draft, fmt)
     except _QuestionInDialogue:
         logger.info("Story %s: question inside dialogue, one rewrite", story.get("id"))
-    prompt = build_prompt(story, (fix_notes or "") + QUESTION_REMINDER, fmt)
+    prompt = build_prompt(story, (fix_notes or "") + QUESTION_REMINDER, fmt, first_draft)
     draft = _call_model(prompt, config.SONNET_MODEL, config_drama.DRAMA_V3_MAX_TOKENS,
                         "drama_writer_v3", story.get("id"))
     return normalize_draft(draft, fmt)
@@ -258,7 +277,7 @@ def write_story_v3(story: dict, fmt: str = "narrative") -> tuple[str, dict | Non
     fixes: list = []
     for attempt in range(2):
         try:
-            result = _write_once(story, notes, fmt)
+            result = _write_once(story, notes, fmt, best[1] if best else None)
             scores, idx, new_fixes = critique(result, story.get("id"))
         except Exception as e:  # noqa: BLE001
             logger.warning("Story %s v3 attempt %d failed: %s", story.get("id"), attempt + 1, e)
@@ -279,6 +298,7 @@ def write_story_v3(story: dict, fmt: str = "narrative") -> tuple[str, dict | Non
         return "retry", None
     avg, result, scores, idx, kept_fixes = best
     result["hook"] = result["opening_candidates"][idx]["text"]
+    result["narrative_format"] = fmt
     result["critic_scores"] = scores
     result["critic_fixes"] = kept_fixes
     threshold = config_drama.DRAMA_V3_DROP_THRESHOLD

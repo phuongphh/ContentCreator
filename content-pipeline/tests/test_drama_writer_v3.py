@@ -124,6 +124,42 @@ class TestWriteStory(unittest.TestCase):
         self.assertNotIn("bốn", prompts[2])
         self.assertEqual(len(prompts), 4)
 
+    def test_rewrite_prompt_has_first_draft_and_notes(self):
+        prompts = []
+        replies = [_draft(), dict(BAD), _draft(), dict(GOOD)]
+
+        def fake(prompt, model, max_tokens, label, sid):
+            prompts.append(prompt)
+            return replies[len(prompts) - 1]
+        with patch.object(w3, "_call_model", side_effect=fake):
+            w3.write_story_v3(self.story)
+        p = prompts[2]
+        self.assertIn("từ từ từ", p)
+        for o in ("Mẹ chồng khoá cửa nhốt tôi.", "Bạn sẽ làm gì khi bị nhốt?",
+                  "Tôi đã giấu cả nhà một chuyện."):
+            self.assertIn(o, p)
+        for n in ("sửa A", "sửa B", "sửa C"):
+            self.assertIn(n, p)
+        self.assertIn("GIỮ NGUYÊN", p)
+        self.assertNotIn("BẢN NHÁP ĐẦU TIÊN", prompts[0])
+
+    def test_bad_critic_scores_are_retry(self):
+        for key, val in (("beats", None), ("beats", 0), ("beats", 11), ("beats", "abc")):
+            bad = dict(GOOD)
+            if val is None:
+                del bad[key]
+            else:
+                bad[key] = val
+            with patch.object(w3, "_call_model", side_effect=[_draft(), bad, _draft(), bad]):
+                self.assertEqual(w3.write_story_v3(self.story), ("retry", None))
+
+    def test_v3_prompts_exist_v2_untouched(self):
+        base = os.path.join(os.path.dirname(__file__), "..", "prompts", "drama")
+        for n in ("writer_v3", "writer_v3_conversation", "writer_v3_debate"):
+            self.assertTrue(os.path.exists(os.path.join(base, n + ".v3.txt")))
+            v2 = open(os.path.join(base, n + ".v2.txt"), encoding="utf-8").read()
+            self.assertNotIn("FIRST_DRAFT", v2)
+
     def test_ac2_low_scores_approved_and_stored(self):
         low = {"opening": 3, "beats": 3, "turn": 3, "naturalness": 3, "best_opening_index": 0,
                "fixes": ["x", "y"]}

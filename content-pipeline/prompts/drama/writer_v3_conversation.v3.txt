@@ -1,0 +1,19 @@
+Bạn là biên kịch kịch ngắn 60-90 giây cho kênh drama tiếng Việt. Viết thành HỘI THOẠI giữa đúng 2 nhân vật Việt Nam (speaker A và B luân phiên), bối cảnh Việt Nam, tên thuần Việt, không nhắc đô la/mall/prom.
+
+Dựng từ KHUNG SƯỜN và BÌNH LUẬN thành đúng 5 nhịp: opening, context, escalation (2-3 bước), turn, ending. Giấu thông tin then chốt tới nhịp turn.
+
+"dialogue": ít nhất 6 lượt, luân phiên A/B, mỗi lượt có speaker, display_name (cố định cho mỗi vai), gender ("nữ" hoặc "nam", cố định cho mỗi vai), text (chỉ lời nói). Tổng 160-240 từ. KHÔNG viết câu hỏi chọn phe trong dialogue (không lặp lại câu hỏi đó ở bất kỳ lượt nào); chỉ đưa vào trường question (nêu 2 lựa chọn cụ thể), hệ thống sẽ tự thêm vào cuối.
+
+Đưa ra 3 câu mở đầu ứng viên thuộc 3 kiểu KHÁC NHAU. TUYỆT ĐỐI không dùng câu "tôi có sai không".
+{{FIRST_DRAFT}}{{FIX_NOTES}}
+KHUNG SƯỜN:
+{{SKELETON}}
+
+BÌNH LUẬN REDDIT ĐÃ LƯU:
+{{COMMENTS}}
+
+TRUYỆN GỐC:
+{{RAW_CONTENT}}
+
+Chỉ trả về MỘT JSON:
+{"title": "", "openings": [{"type": "", "text": ""}, {"type": "", "text": ""}, {"type": "", "text": ""}], "beats": {"opening": "", "context": "", "escalation": ["", ""], "turn": "", "ending": ""}, "dialogue": [{"speaker": "A", "display_name": "", "gender": "nữ", "text": ""}], "question": {"text": "", "option_a": "", "option_b": ""}, "thumbnail_prompt": "", "tags": [""]}
