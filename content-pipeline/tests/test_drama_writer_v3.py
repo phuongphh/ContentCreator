@@ -69,7 +69,7 @@ class TestNormalize(unittest.TestCase):
 
     def test_ac3_model_closing_question_removed(self):
         d = _draft()
-        d["script"] = d["script"] + " Các bạn nghĩ sao về chuyện này?"
+        d["script"] = d["script"] + ". Các bạn nghĩ sao về chuyện này?"
         r = w3.normalize_draft(d)
         self.assertEqual(r["script"].count("?"), 1)
         self.assertNotIn("nghĩ sao", r["script"])
@@ -108,6 +108,7 @@ class TestNormalize(unittest.TestCase):
         d = _draft()
         q = "Bạn chọn phe nào: con dâu hay mẹ chồng?"
         d["script"] = d["script"] + " " + q
+        d["question"] = {"text": q}
         r = w3.normalize_draft(d)
         self.assertEqual(r["script"].count(q), 1)
         self.assertTrue(r["script"].endswith(q))
