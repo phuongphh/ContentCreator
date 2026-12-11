@@ -26,24 +26,8 @@ V3_HARD_MIN_WORDS = 120
 V3_HARD_MAX_WORDS = 320
 BODY_MAX_CHARS = 3000
 QUESTION_MAX_WORDS = 20
-_CONTRADICTING_FIX = re.compile(
-    r"(4\s*th|fourth|thứ\s*4|thứ\s*tư|bốn\s+câu\s+mở|4\s+(câu|opening)|"
-    r"\b[2-9]\s+(câu\s+mở|opening)|bỏ\s+câu\s+hỏi|xoá\s+câu\s+hỏi|xóa\s+câu\s+hỏi|"
-    r"remove\s+the\s+question|bỏ\s+(phần\s+)?(cta|kết\s+câu\s+hỏi)|"
-    r"\d+\s*(từ|words)|rút\s+gọn\s+xuống|kéo\s+dài\s+thêm|đổi\s+(định\s+dạng|format)|"
-    r"chuyển\s+(sang|thành)\s+(hội\s+thoại|tranh\s+luận|kể\s+chuyện)|change\s+(the\s+)?format)",
-    re.IGNORECASE)
-
-
-def filter_fixes(fixes: list) -> list:
-    """Drop fix notes that contradict the fixed rules of the script."""
-    kept = []
-    for f in fixes:
-        if _CONTRADICTING_FIX.search(f):
-            logger.info("Dropping critic fix contradicting fixed rules: %s", f)
-        else:
-            kept.append(f)
-    return kept
+_LAST_REPLY = [""]
+RAW_REPLY_CHARS = 600
 
 
 def _trim_middle(text: str, max_chars: int) -> str:
@@ -75,7 +59,9 @@ def _call_model(prompt: str, model: str, max_tokens: int, label: str, story_id) 
         messages=[{"role": "user", "content": prompt}],
     )
     log_token_usage(label, story_id, message)
-    return _parse_json(claude_compat.reply_text(message))
+    text = claude_compat.reply_text(message)
+    _LAST_REPLY[0] = text or ""
+    return _parse_json(text)
 
 
 def _skeleton_of(story: dict) -> dict:
@@ -111,6 +97,13 @@ def _first_draft_block(first_draft: dict | None) -> str:
     if not first_draft:
         return ""
     body = first_draft.get("dialogue") or first_draft.get("script")
+    q = (first_draft.get("question") or {}).get("text")
+    if isinstance(body, list) and q and body and isinstance(body[-1], dict):
+        last = dict(body[-1])
+        text = str(last.get("text", "")).rstrip()
+        if text.endswith(q):
+            last["text"] = text[:-len(q)].rstrip()
+        body = list(body[:-1]) + [last]
     payload = {"body": body, "opening_candidates": first_draft.get("opening_candidates"),
                "beats": first_draft.get("beats")}
     return ("\nĐÂY LÀ BẢN NHÁP ĐẦU TIÊN (toàn bộ):\n%s\n"
@@ -256,8 +249,7 @@ def critique(result: dict, story_id=None) -> tuple[dict, int, list]:
     raw_fixes = reply.get("fixes")
     fixes = []
     if isinstance(raw_fixes, list):
-        fixes = filter_fixes(
-            [str(f).strip() for f in raw_fixes if isinstance(f, str) and f.strip()])[:3]
+        fixes = [str(f).strip() for f in raw_fixes if isinstance(f, str) and f.strip()][:3]
     return scores, idx, fixes
 
 
@@ -298,12 +290,18 @@ def write_story_v3(story: dict, fmt: str = "narrative") -> tuple[str, dict | Non
     notes = ""
     best = None  # (avg, result, scores, idx, fixes)
     fixes: list = []
+    replied = False
+    last_error = ""
+    _LAST_REPLY[0] = ""
     for attempt in range(2):
         try:
             result = _write_once(story, notes, fmt, best[1] if best else None)
             scores, idx, new_fixes = critique(result, story.get("id"))
         except Exception as e:  # noqa: BLE001
             logger.warning("Story %s v3 attempt %d failed: %s", story.get("id"), attempt + 1, e)
+            if isinstance(e, ValueError):
+                replied = True
+                last_error = str(e)
             if attempt > 0 or best is not None:
                 logger.warning("Story %s v3 rewrite rejected: %s", story.get("id"), e)
             if best is None:
@@ -322,6 +320,13 @@ def write_story_v3(story: dict, fmt: str = "narrative") -> tuple[str, dict | Non
         if attempt == 0 and not fixes and False:
             break
     if best is None:
+        if replied:
+            logger.info("Story %s v3 never produced a valid script: needs_review", story.get("id"))
+            return "needs_review", {
+                "_rewrite_error": "model replied but no valid script: %s" % last_error,
+                "_raw_reply": _LAST_REPLY[0][:RAW_REPLY_CHARS],
+                "v3": True,
+            }
         logger.info("Story %s v3 left pending after technical failure", story.get("id"))
         return "retry", None
     avg, result, scores, idx, kept_fixes = best
