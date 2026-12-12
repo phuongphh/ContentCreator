@@ -76,8 +76,7 @@ class TestNormalize(unittest.TestCase):
         self.assertTrue(r["script"].endswith("con dâu hay mẹ chồng?"))
 
     def test_ac4_filter_fixes(self):
-        self.assertEqual(w3.filter_fixes(["Thêm câu mở thứ 4", "Bỏ câu hỏi cuối",
-                                          "Đổi câu mở ngắn hơn"]), ["Đổi câu mở ngắn hơn"])
+        self.assertFalse(hasattr(w3, "filter_fixes"))
         base = os.path.join(os.path.dirname(__file__), "..", "prompts", "drama")
         t = open(os.path.join(base, "critic_v3.v3.txt"), encoding="utf-8").read()
         self.assertIn("QUY TẮC CỐ ĐỊNH", t)
@@ -193,6 +192,7 @@ class TestWriteStory(unittest.TestCase):
             else:
                 bad[key] = val
             with patch.object(w3, "_call_model", side_effect=[_draft(), bad, _draft(), bad]):
+                # Valid scripts that the critic could not score: not a script problem.
                 self.assertEqual(w3.write_story_v3(self.story), ("retry", None))
 
     def test_v3_prompts_exist_v2_untouched(self):
@@ -258,7 +258,63 @@ class TestWriteStory(unittest.TestCase):
              patch.object(w3, "log_token_usage"), \
              patch.object(w3.claude_compat, "reply_text", return_value="junk"):
             status, _ = w3.write_story_v3(self.story)
-        self.assertEqual(status, "retry")
+        self.assertEqual(status, "needs_review")
+
+    def test_api_error_is_retry(self):
+        with patch.object(w3, "_call_model", side_effect=ConnectionError("net")):
+            self.assertEqual(w3.write_story_v3(self.story), ("retry", None))
+
+    def test_non_script_reply_needs_review_with_raw(self):
+        def fake(prompt, model, max_tokens, label, sid):
+            w3._LAST_REPLY[0] = "I refuse"
+            raise ValueError("no JSON object in reply")
+        with patch.object(w3, "_call_model", side_effect=fake):
+            st, res = w3.write_story_v3(self.story)
+        self.assertEqual(st, "needs_review")
+        self.assertEqual(res["_raw_reply"], "I refuse")
+        self.assertIn("no JSON", res["_rewrite_error"])
+
+    def test_fix_with_old_keywords_reaches_rewrite(self):
+        prompts = []
+        bad = dict(BAD)
+        bad["fixes"] = ["Thêm câu mở thứ 4"]
+        replies = [_draft(), bad, _draft(), dict(GOOD)]
+
+        def fake(prompt, model, max_tokens, label, sid):
+            prompts.append(prompt)
+            return replies[len(prompts) - 1]
+        with patch.object(w3, "_call_model", side_effect=fake):
+            w3.write_story_v3(self.story)
+        self.assertIn("Thêm câu mở thứ 4", prompts[2])
+
+    def test_dialogue_first_draft_without_question(self):
+        q = "Bạn chọn phe con dâu hay mẹ chồng?"
+        res = w3.normalize_draft(_dlg_draft(), "conversation")
+        self.assertTrue(res["dialogue"][-1]["text"].endswith(q))
+        block = w3._first_draft_block(res)
+        payload = json.loads(block.split("(toàn bộ):\n", 1)[1].split("\nHãy SỬA", 1)[0])
+        self.assertFalse(payload["body"][-1]["text"].endswith(q))
+        self.assertNotIn(q, json.dumps(payload["body"], ensure_ascii=False))
+
+    def test_valid_draft_with_critic_outage_is_retry(self):
+        """Invalid script first, then a valid script whose critic call fails: stay pending."""
+        replies = [ValueError("no JSON object in reply"), _draft(), ConnectionError("net")]
+
+        def fake(prompt, model, max_tokens, label, sid):
+            r = replies.pop(0)
+            if isinstance(r, Exception):
+                raise r
+            return r
+        with patch.object(w3, "_call_model", side_effect=fake):
+            self.assertEqual(w3.write_story_v3(self.story), ("retry", None))
+
+    def test_invalid_script_then_api_error_is_retry(self):
+        replies = [ValueError("no JSON object in reply"), ConnectionError("net")]
+
+        def fake(prompt, model, max_tokens, label, sid):
+            raise replies.pop(0)
+        with patch.object(w3, "_call_model", side_effect=fake):
+            self.assertEqual(w3.write_story_v3(self.story), ("retry", None))
 
     def test_second_critic_failure_keeps_first_draft(self):
         replies = [_draft(), dict(BAD), _draft(), RuntimeError("net")]
@@ -354,7 +410,7 @@ class TestHook(unittest.TestCase):
         with patch.object(w3, "_call_model", side_effect=[bad, bad, bad, bad]), \
              patch("notifier.telegram_bot.send_alert") as alert:
             st, res = w3.write_story_v3(self.story, "debate")
-        self.assertEqual((st, res), ("retry", None))
+        self.assertEqual(st, "needs_review")
         alert.assert_not_called()
 
     def test_prompts_forbid_question_in_dialogue(self):
