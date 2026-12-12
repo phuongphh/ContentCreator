@@ -192,7 +192,8 @@ class TestWriteStory(unittest.TestCase):
             else:
                 bad[key] = val
             with patch.object(w3, "_call_model", side_effect=[_draft(), bad, _draft(), bad]):
-                self.assertEqual(w3.write_story_v3(self.story)[0], "needs_review")
+                # Valid scripts that the critic could not score: not a script problem.
+                self.assertEqual(w3.write_story_v3(self.story), ("retry", None))
 
     def test_v3_prompts_exist_v2_untouched(self):
         base = os.path.join(os.path.dirname(__file__), "..", "prompts", "drama")
@@ -294,6 +295,26 @@ class TestWriteStory(unittest.TestCase):
         payload = json.loads(block.split("(toàn bộ):\n", 1)[1].split("\nHãy SỬA", 1)[0])
         self.assertFalse(payload["body"][-1]["text"].endswith(q))
         self.assertNotIn(q, json.dumps(payload["body"], ensure_ascii=False))
+
+    def test_valid_draft_with_critic_outage_is_retry(self):
+        """Invalid script first, then a valid script whose critic call fails: stay pending."""
+        replies = [ValueError("no JSON object in reply"), _draft(), ConnectionError("net")]
+
+        def fake(prompt, model, max_tokens, label, sid):
+            r = replies.pop(0)
+            if isinstance(r, Exception):
+                raise r
+            return r
+        with patch.object(w3, "_call_model", side_effect=fake):
+            self.assertEqual(w3.write_story_v3(self.story), ("retry", None))
+
+    def test_invalid_script_then_api_error_is_retry(self):
+        replies = [ValueError("no JSON object in reply"), ConnectionError("net")]
+
+        def fake(prompt, model, max_tokens, label, sid):
+            raise replies.pop(0)
+        with patch.object(w3, "_call_model", side_effect=fake):
+            self.assertEqual(w3.write_story_v3(self.story), ("retry", None))
 
     def test_second_critic_failure_keeps_first_draft(self):
         replies = [_draft(), dict(BAD), _draft(), RuntimeError("net")]

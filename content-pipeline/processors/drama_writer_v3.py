@@ -284,23 +284,28 @@ def write_story_v3(story: dict, fmt: str = "narrative") -> tuple[str, dict | Non
 
     A structurally valid draft is approved after at most one critic-instruction-driven
     rewrite; the higher-average draft is kept. 'needs_review' only when a positive
-    drop threshold is set and the kept draft's average is below it. Technical failure
-    with no scored draft gives 'retry'.
+    drop threshold is set and the kept draft's average is below it, or when the writer
+    answered on every attempt without a valid script (refusal, prose, broken format):
+    then the result is an error envelope with the raw reply. Anything else with no
+    scored draft (API failure, a valid script the critic could not score) gives 'retry'.
     """
     notes = ""
     best = None  # (avg, result, scores, idx, fixes)
     fixes: list = []
-    replied = False
+    attempts = 2
+    invalid_scripts = 0  # attempts where the writer answered but gave no valid script
     last_error = ""
     _LAST_REPLY[0] = ""
-    for attempt in range(2):
+    for attempt in range(attempts):
+        writer_done = False
         try:
             result = _write_once(story, notes, fmt, best[1] if best else None)
+            writer_done = True
             scores, idx, new_fixes = critique(result, story.get("id"))
         except Exception as e:  # noqa: BLE001
             logger.warning("Story %s v3 attempt %d failed: %s", story.get("id"), attempt + 1, e)
-            if isinstance(e, ValueError):
-                replied = True
+            if isinstance(e, ValueError) and not writer_done:
+                invalid_scripts += 1
                 last_error = str(e)
             if attempt > 0 or best is not None:
                 logger.warning("Story %s v3 rewrite rejected: %s", story.get("id"), e)
@@ -320,7 +325,9 @@ def write_story_v3(story: dict, fmt: str = "narrative") -> tuple[str, dict | Non
         if attempt == 0 and not fixes and False:
             break
     if best is None:
-        if replied:
+        # Only when EVERY attempt ended with the writer answering without a valid script.
+        # A valid script that could not be scored, or any API failure, stays pending.
+        if invalid_scripts == attempts:
             logger.info("Story %s v3 never produced a valid script: needs_review", story.get("id"))
             return "needs_review", {
                 "_rewrite_error": "model replied but no valid script: %s" % last_error,
