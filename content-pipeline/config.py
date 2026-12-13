@@ -157,30 +157,10 @@ MIN_ARTICLE_CONTENT_CHARS = int(os.getenv("MIN_ARTICLE_CONTENT_CHARS", "30"))
 DB_PATH = state_path('content.db', os.path.join(os.path.dirname(__file__), "storage", "content.db"))
 
 # --- Video Pipeline ---
-# TTS_API_VERSION: "v1" (Núi Trúc job API, mặc định) | "v2" (đồng bộ, tuỳ chọn).
-#   v1 = flow bất đồng bộ 3 bước trên TTS_API_URL (https://tts.nuitruc.ai/api/tts),
-#        tránh giữ kết nối lâu:
-#          1. POST {base}/submit        {"text","voice_id","speed"} → {"job_id"}
-#          2. GET  {base}/status/<id>   poll mỗi 10–15s tới khi "done"/"error"
-#          3. GET  {base}/result/<id>   tải WAV, CHỈ GỌI MỘT LẦN (lần 2 = 404)
-#   v2 = endpoint kiểu OpenAI, ĐỒNG BỘ: POST {TTS_V2_API_URL} trả THẲNG bytes
-#        audio (không submit/poll/result), body
-#        {"model","input","voice","cfg_value","inference_timesteps","speed"}
-#        và BẮT BUỘC có Bearer token (TTS_API_KEY). Giữ lại để chuyển đổi bằng
-#        một biến: đặt TTS_API_VERSION=v2, không cần sửa code.
-# Hai version dùng HAI biến URL RIÊNG (TTS_API_URL cho v1, TTS_V2_API_URL cho v2)
-# để bật version này không POST nhầm vào host của version kia.
-TTS_API_VERSION = (os.getenv("TTS_API_VERSION", "v1") or "v1").strip().lower()
+
+# Núi Trúc TTS API v1 (job API: submit/status/result).
 TTS_API_URL = os.getenv("TTS_API_URL", "https://tts.nuitruc.ai/api/tts")
-TTS_V2_API_URL = os.getenv("TTS_V2_API_URL", "https://tts2.nuitruc.ai/v1/audio/speech")
-TTS_API_KEY = os.getenv("TTS_API_KEY", "")           # v1: optional — v2: BẮT BUỘC (nt_sec_...)
-# Tham số riêng của v2 (giá trị mặc định = đúng bộ đã test bằng curl).
-TTS_V2_MODEL = os.getenv("TTS_V2_MODEL", "nuitruc-tts-v2")
-TTS_V2_CFG_VALUE = float(os.getenv("TTS_V2_CFG_VALUE") or "2.0")
-TTS_V2_INFERENCE_TIMESTEPS = int(os.getenv("TTS_V2_INFERENCE_TIMESTEPS") or "10")
-# v2 sinh audio ĐỒNG BỘ trong đúng một request, nên socket timeout phải đủ cho
-# cả script dài (TTS_TIMEOUT=120s là timeout TẢI file của v1, quá ngắn ở đây).
-TTS_V2_TIMEOUT = int(os.getenv("TTS_V2_TIMEOUT", "300"))
+TTS_API_KEY = os.getenv("TTS_API_KEY", "")           # optional for v1
 TTS_VOICE_ID = os.getenv("TTS_VOICE_ID", "preset_my_duyen")
 TTS_VOICE_SPEED = float(os.getenv("TTS_VOICE_SPEED", "1.0"))
 # Per-track voice + speed. Each channel reads its own pair so the two channels
@@ -190,20 +170,10 @@ TTS_VOICE_SPEED = float(os.getenv("TTS_VOICE_SPEED", "1.0"))
 # All four are env-overridable (.env wins). An EMPTY voice id means "no
 # override — fall back to the provider's own default voice"; speed always has a
 # numeric default so a blank env var can't produce a crash-y float("").
-# Tốc độ đọc mặc định PHỤ THUỘC VERSION: v1 và v2 là hai engine khác nhau nên
-# cùng một con số không ra cùng một nhịp đọc. v1 (mặc định) lấy 1.5/1.0; v2 lấy
-# 0.8 (giá trị chủ kênh đã nghe thử khi thử v2). Env vẫn thắng tất cả, per-track
-# như cũ.
-# Điều kiện phải là "BẰNG v2": tts_client._use_v2() chỉ chọn v2 khi giá trị đúng
-# là "v2" (mọi giá trị lạ như "v3" rơi về v1), nên tốc độ mặc định ở đây phải
-# dùng CÙNG predicate — nếu không, một lỗi chính tả sẽ gọi v1 mà đọc nhịp của v2.
-_IS_V2_SPEED = TTS_API_VERSION == "v2"
-_DEFAULT_SPEED_AI = "0.8" if _IS_V2_SPEED else "1.5"
-_DEFAULT_SPEED_DRAMA = "0.8" if _IS_V2_SPEED else "1.0"
 TTS_VOICE_ID_AI = os.getenv("TTS_VOICE_ID_AI", "voice1")
-TTS_VOICE_SPEED_AI = float(os.getenv("TTS_VOICE_SPEED_AI") or _DEFAULT_SPEED_AI)
+TTS_VOICE_SPEED_AI = float(os.getenv("TTS_VOICE_SPEED_AI") or "1.0")
 TTS_VOICE_ID_DRAMA = os.getenv("TTS_VOICE_ID_DRAMA", "preset_my_duyen")
-TTS_VOICE_SPEED_DRAMA = float(os.getenv("TTS_VOICE_SPEED_DRAMA") or _DEFAULT_SPEED_DRAMA)
+TTS_VOICE_SPEED_DRAMA = float(os.getenv("TTS_VOICE_SPEED_DRAMA") or "1.0")
 # TTS HTTP tuning (issue #58). A black-hole endpoint (TCP connect OK but no
 # response) used to stall the whole cron window: 400s timeout × 3 retries
 # ≈ 20 min before the fallback provider even ran. Defaults now fail fast and let
@@ -491,16 +461,11 @@ _FLAG_CHOICES = {
     "SUBTITLE_TIMING_MODE": {"wordcount", "whisper"},
     "BACKGROUND_MODE": {"single", "multi"},
     "TTS_PROVIDER": {"nuitruc", "edge"},
-    "TTS_API_VERSION": {"v1", "v2"},
     "COMPOSER_ENGINE": {"ffmpeg", "moviepy"},
     "BURN_SUBTITLES": {"all", "short_only", "none"},
 }
 
-# Giá trị lạ của flag nào thì rơi về đâu — chỉ để THÔNG ĐIỆP cảnh báo nói đúng
-# sự thật; mặc định là "hành vi cũ (legacy)".
-_FLAG_FALLBACK_NOTE = {
-    "TTS_API_VERSION": "dùng v1 (job API submit/status/result)",
-}
+_FLAG_FALLBACK_NOTE = {}
 
 
 def tts_profile_for_track(track: str) -> tuple[str | None, float]:
@@ -544,7 +509,6 @@ def validate_flags(logger=None):
         "SUBTITLE_TIMING_MODE": SUBTITLE_TIMING_MODE,
         "BACKGROUND_MODE": BACKGROUND_MODE,
         "TTS_PROVIDER": TTS_PROVIDER,
-        "TTS_API_VERSION": TTS_API_VERSION,
         "COMPOSER_ENGINE": COMPOSER_ENGINE,
         "BURN_SUBTITLES": BURN_SUBTITLES,
     }
