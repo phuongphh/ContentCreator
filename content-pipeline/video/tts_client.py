@@ -55,9 +55,6 @@ TTS_REQUEST_TIMEOUT = config.TTS_REQUEST_TIMEOUT  # submit/status socket timeout
 TTS_POLL_INTERVAL = config.TTS_POLL_INTERVAL      # seconds between status polls
 TTS_POLL_TIMEOUT = config.TTS_POLL_TIMEOUT        # max total wait for a job (s)
 TTS_POLL_MAX_FAILURES = config.TTS_POLL_MAX_FAILURES  # consecutive poll errors before failover
-# v2 sinh audio trong đúng MỘT request đồng bộ nên cần socket timeout rộng hơn
-# hẳn timeout tải file của v1.
-TTS_V2_TIMEOUT = config.TTS_V2_TIMEOUT
 
 
 def text_to_speech(text: str, output_path: str, voice_id: str | None = None,
@@ -254,108 +251,13 @@ def _open_with_retry(opener, url: str, *, data: bytes | None, timeout: int,
 
 
 def _use_v2() -> bool:
-    """True khi dùng endpoint TTS v2 đồng bộ (tuỳ chọn, mặc định là v1).
-
-    CHỈ giá trị "v2" rõ ràng mới bật v2; giá trị lạ (gõ sai) rơi về v1 = job API
-    đang là mặc định, vì v2 BẮT BUỘC có bearer token — đoán v2 khi gõ nhầm nghĩa
-    là chuyển sang một đường cần credential mà người dùng chưa chắc đã cấu hình.
-    config.validate_flags() cảnh báo giá trị lạ.
-    """
-    return (getattr(config, "TTS_API_VERSION", "v1") or "v1").strip().lower() == "v2"
+    """Núi Trúc v2 đã bị gỡ; luôn dùng v1 (giữ tên cho video/tts/nuitruc.py)."""
+    return False
 
 
 def _v2_endpoint() -> str:
-    """Full URL của endpoint speech v2 (không có sub-path như v1)."""
-    return (getattr(config, "TTS_V2_API_URL", "") or "").strip()
-
-
-def _v2_payload(text: str, voice_id: str | None = None,
-                speed: float | None = None) -> bytes:
-    """JSON body cho POST /v1/audio/speech — đúng bộ field API v2 nhận.
-
-    Field đổi tên so với v1: ``input`` (không phải ``text``) và ``voice``
-    (không phải ``voice_id``). ``cfg_value``/``inference_timesteps`` là tham số
-    riêng của engine v2 (config, env-overridable); ``speed`` giữ nguyên ý nghĩa
-    hệ số 1.0-relative nên per-track speed vẫn chảy xuống đây như cũ.
-    """
-    return json.dumps({
-        "model": config.TTS_V2_MODEL,
-        "input": text,
-        "voice": voice_id or config.TTS_VOICE_ID or "voice1",
-        "cfg_value": config.TTS_V2_CFG_VALUE,
-        "inference_timesteps": config.TTS_V2_INFERENCE_TIMESTEPS,
-        "speed": config.TTS_VOICE_SPEED if speed is None else speed,
-    }, ensure_ascii=False).encode("utf-8")
-
-
-def _looks_like_json_error(body: bytes, content_type: str) -> bool:
-    """True nếu response là JSON/text lỗi chứ không phải bytes audio.
-
-    Một số gateway trả lỗi kèm HTTP 200 (hoặc quên set Content-Type): ghi thẳng
-    body đó ra file .mp3 sẽ tạo một "audio" hỏng mà ffmpeg chỉ báo lỗi mãi sau,
-    ở bước dựng video. Bắt ngay tại đây rẻ hơn nhiều.
-    """
-    ctype = (content_type or "").lower()
-    if "json" in ctype or ctype.startswith("text/"):
-        return True
-    # Body JSON hợp lệ vẫn có thể mở đầu bằng BOM hoặc xuống dòng/khoảng trắng —
-    # soi đúng byte đầu tiên sẽ xếp nhầm nó là audio, ghi rác ra .mp3 và "thành
-    # công" (chặn mất fallback) tới tận lúc ffmpeg dựng video mới lộ.
-    head = body[:64].lstrip(b"\xef\xbb\xbf").lstrip()
-    return head[:1] in (b"{", b"[")
-
-
-def _tts_v2_single(text: str, output_path: str, voice_id: str | None = None,
-                   speed: float | None = None) -> str | None:
-    """Synthesize một đoạn text qua endpoint v2 ĐỒNG BỘ (một request duy nhất).
-
-    Trả về output_path khi thành công, None khi lỗi (để factory fallback sang
-    provider kế tiếp). Khác v1: không có job id, không poll — body của response
-    CHÍNH LÀ audio.
-    """
-    url = _v2_endpoint()
-    if not url:
-        logger.error("TTS_V2_API_URL not configured — nuitruc v2 unavailable")
-        return None
-    if not config.TTS_API_KEY:
-        # v2 bắt buộc Bearer token. Gửi đi không token chỉ để ăn 401 rồi rơi
-        # sang giọng máy edge — nói thẳng nguyên nhân ngay tại đây.
-        logger.error("TTS_API_KEY is empty — Núi Trúc TTS v2 requires a bearer "
-                     "token (nt_sec_...). Set TTS_API_KEY in .env")
-        return None
-
-    opener = _build_opener()
-    resp_headers: dict = {}
-    body = _open_with_retry(opener, url,
-                            data=_v2_payload(text, voice_id=voice_id, speed=speed),
-                            timeout=TTS_V2_TIMEOUT, what="speech (v2)",
-                            headers_out=resp_headers)
-    if body is None:
-        return None
-    if not body:
-        logger.error("TTS v2 returned an empty body — failing over to next provider")
-        return None
-    # Tên header không phân biệt hoa/thường trên đường truyền — chuẩn hoá key
-    # trước khi tra, đừng phụ thuộc server viết đúng "Content-Type".
-    ctype = next((v for k, v in resp_headers.items()
-                  if k.lower() == "content-type"), "")
-    if _looks_like_json_error(body, ctype):
-        # Thường gặp: voice id không tồn tại trên v2, hoặc model sai tên.
-        logger.error("TTS v2 returned a non-audio response (%s) — check "
-                     "TTS_V2_MODEL / voice id",
-                     _redact(repr(body[:200])))
-        return None
-
-    try:
-        with open(output_path, "wb") as f:
-            f.write(body)
-    except OSError as e:
-        logger.error("Failed to write TTS audio to %s: %s", output_path, e)
-        return None
-
-    size_kb = os.path.getsize(output_path) / 1024
-    logger.info("TTS v2 audio saved: %s (%.1f KB)", output_path, size_kb)
-    return output_path
+    """Không còn endpoint v2."""
+    return ""
 
 
 def _submit_job(opener, text: str, voice_id: str | None = None,
@@ -435,9 +337,6 @@ def _tts_single(text: str, output_path: str, voice_id: str | None = None,
     Khi ``config.TTS_API_VERSION`` là v2 (tuỳ chọn) thì cả flow này được thay
     bằng một request đồng bộ tới endpoint v2 (_tts_v2_single).
     """
-    if _use_v2():
-        return _tts_v2_single(text, output_path, voice_id=voice_id, speed=speed)
-
     # Secure-by-default opener (verifies TLS unless TTS_ALLOW_INSECURE_SSL).
     opener = _build_opener()
 
@@ -497,22 +396,9 @@ if __name__ == "__main__":
     parser.add_argument("--out", default="tts_selftest.mp3", help="File audio output")
     args = parser.parse_args()
 
-    version = "v2" if _use_v2() else "v1"
-    endpoint = _v2_endpoint() if _use_v2() else config.TTS_API_URL
     voice, speed = config.tts_profile_for_track(args.track)
-    print(f"TTS version:  {version} (TTS_API_VERSION={config.TTS_API_VERSION})")
-    print(f"TTS endpoint: {endpoint or '(not set)'}")
-    if config.TTS_API_KEY:
-        key_note = "set"
-    elif version == "v2":
-        key_note = "MISSING (v2 bắt buộc)"
-    else:
-        key_note = "not set (v1: tuỳ chọn)"
-    print(f"TTS API key:  {key_note}")
-    if version == "v2":
-        print(f"TTS model:    {config.TTS_V2_MODEL} "
-              f"(cfg_value={config.TTS_V2_CFG_VALUE}, "
-              f"inference_timesteps={config.TTS_V2_INFERENCE_TIMESTEPS})")
+    print(f"TTS endpoint: {config.TTS_API_URL or '(not set)'}")
+    print(f"TTS API key:  {'set' if config.TTS_API_KEY else 'not set (optional)'}")
     print(f"Track {args.track}: voice={voice or '(provider default)'} speed={speed}")
     # Test ffprobe
     try:
