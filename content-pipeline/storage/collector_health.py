@@ -28,7 +28,7 @@ DEFAULT_MAX_AGE_DAYS = 2.0
 
 
 def record_success(name: str) -> None:
-    """Mark `name` (e.g. 'reddit_drama') as having just succeeded."""
+    """Mark collector `name` as having just succeeded."""
     conn = get_connection()
     try:
         conn.execute(
@@ -95,11 +95,9 @@ def check_and_alert(names: list[str], max_age_days: float = DEFAULT_MAX_AGE_DAYS
 def check_drama_backlog(min_count: Optional[int] = None) -> bool:
     """Alert on Telegram if the Drama backlog is too low. Returns True if alerted.
 
-    Replaces the reddit_drama staleness alert (issue #78 follow-up): with Reddit
-    off by default, the Drama track is fed by manual seeds, so the meaningful
-    signal is "not enough stories queued to keep the channel producing", not "a
-    collector stopped running". Best-effort — a DB/Telegram error is logged, not
-    raised.
+    The meaningful signal is "not enough stories queued to keep the channel
+    producing", not "a collector stopped running". Best-effort — a DB/Telegram
+    error is logged, not raised.
     """
     import config
     from storage.stories import count_producible
@@ -119,8 +117,7 @@ def check_drama_backlog(min_count: Optional[int] = None) -> bool:
         from notifier.telegram_bot import send_alert
         send_alert(
             f"🎭 Drama backlog thấp: chỉ còn {producible} story có thể sản xuất "
-            f"(ngưỡng {threshold}). Gõ /seed_vn hoặc /seed_url để thêm nội dung "
-            f"— Reddit đang tắt (issue #78)."
+            f"(ngưỡng {threshold}). Gõ /seed_vn hoặc /seed_url để thêm nội dung."
         )
     except Exception as e:
         logger.warning("Drama backlog alert send failed (non-fatal): %s", e)
@@ -129,17 +126,8 @@ def check_drama_backlog(min_count: Optional[int] = None) -> bool:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    import config
-    # Issue #78: Reddit off by default, so the Drama track lives on manual seeds
-    # — watch the producible backlog (the "channel is starving" signal) instead
-    # of a collector's freshness.
+    # Watch the producible backlog (the "channel is starving" signal).
     check_drama_backlog()
-    # But if Reddit IS re-enabled (REDDIT_ENABLED=1 + approved OAuth creds), the
-    # reddit_drama collector records last_success on each good run, so ALSO keep
-    # the staleness alert — otherwise a stopped/failing Reddit cron goes unnoticed
-    # (Codex review on PR #80).
-    if config.REDDIT_ENABLED:
-        check_and_alert(["reddit_drama"])
     # Issue #72/#74/#75: job health 2 lần/ngày (06:30 + 18:30) soát service
     # launchd chưa load VÀ service loaded-nhưng-fail (tự re-bootstrap cái kẹt
     # EX_CONFIG). Chạy trước pipeline AI (07:00) nên có thể tự chữa để pipeline

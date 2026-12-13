@@ -489,12 +489,11 @@ def run_daily(steps: list[str] | None = None, limit: int | None = None) -> dict:
 
     if "collect" in steps and not skip_collect_score:
         collected = 0
-        # Reddit (off by default, issue #78) + Lemmy (open Reddit-alternative)
+        # Lemmy (open Reddit-alternative) + Arctic Shift
         # + Google Sheet bridge (external funnel: Make.com RSS / manual paste —
         # off until GSHEET_DRAMA_URL is set). Each source is independent: one
         # failing doesn't sink the others or the rest of the pipeline.
         for name, collector, fn_name in (
-            ("reddit", "collectors.reddit_drama_collector", "collect_all_drama"),
             ("lemmy", "collectors.lemmy_drama_collector", "collect_all_lemmy"),
             ("gsheet", "collectors.gsheet_drama_importer", "collect_all_gsheet"),
             ("arctic", "collectors.arctic_drama_collector", "collect_all_arctic"),

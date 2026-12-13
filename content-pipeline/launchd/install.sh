@@ -32,6 +32,21 @@ PLACEHOLDER="/Users/YOU/ContentCreator/content-pipeline"
 GUI_DOMAIN="gui/$(id -u)"
 CMD="${1:-install}"
 
+# Job đã bị gỡ khỏi repo (reddit-drama) — install/uninstall phải bootout + xoá
+# plist cũ nếu còn nằm trong ~/Library/LaunchAgents.
+LEGACY_LABELS=("com.ai5phut.reddit-drama")
+
+remove_legacy() {
+    local label
+    for label in "${LEGACY_LABELS[@]}"; do
+        if is_loaded "$label" || [ -f "$LA_DIR/$label.plist" ]; then
+            launchctl bootout "$GUI_DOMAIN/$label" >/dev/null 2>&1 || true
+            rm -f "$LA_DIR/$label.plist"
+            echo "  🗑  $label (job cũ đã gỡ)"
+        fi
+    done
+}
+
 require_macos() {
     if [ "$(uname)" != "Darwin" ] || ! command -v launchctl >/dev/null 2>&1; then
         echo "ERROR: launchd chỉ có trên macOS — chạy script này trên Mac Mini." >&2
@@ -96,6 +111,7 @@ do_install() {
     require_macos
     mkdir -p "$LA_DIR" "$PIPELINE_DIR/logs"
     warn_if_no_venv
+    remove_legacy
 
     local failed=0
     for src in "$SCRIPT_DIR"/com.ai5phut.*.plist; do
@@ -176,6 +192,7 @@ do_status() {
 
 do_uninstall() {
     require_macos
+    remove_legacy
     for src in "$SCRIPT_DIR"/com.ai5phut.*.plist; do
         local label
         label="$(basename "$src" .plist)"

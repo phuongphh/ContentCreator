@@ -33,7 +33,7 @@ class TestExpectedServices(unittest.TestCase):
         # Các plist đã có trong repo từ Phase 1-6 phải được nhận diện tự động
         for label in ("com.ai5phut.pipeline", "com.ai5phut.bot",
                       "com.ai5phut.drama-pipeline", "com.ai5phut.post-scheduler",
-                      "com.ai5phut.reddit-drama", "com.ai5phut.metrics-pull"):
+                      "com.ai5phut.drama-health", "com.ai5phut.metrics-pull"):
             self.assertIn(label, expected)
 
     def test_sorted_and_labels_only(self):
@@ -76,7 +76,7 @@ class TestMissingServices(unittest.TestCase):
             missing = ls.missing_services()
         self.assertIn("com.ai5phut.drama-pipeline", missing)
         self.assertIn("com.ai5phut.post-scheduler", missing)
-        self.assertIn("com.ai5phut.reddit-drama", missing)
+        self.assertIn("com.ai5phut.drama-health", missing)
         self.assertIn("com.ai5phut.metrics-pull", missing)
         self.assertNotIn("com.ai5phut.pipeline", missing)
         self.assertNotIn("com.ai5phut.bot", missing)
@@ -157,14 +157,14 @@ class TestFailingServices(unittest.TestCase):
         out = _launchctl_output_with_status([
             ("-", "0", "com.ai5phut.pipeline"),          # ok
             ("-", "78", "com.ai5phut.drama-pipeline"),   # fail 78
-            ("-", "1", "com.ai5phut.reddit-drama"),      # fail khác
+            ("-", "1", "com.ai5phut.drama-health"),      # fail khác
             ("-", "5", "com.apple.something"),           # ngoài scope → bỏ
         ])
         proc = MagicMock(returncode=0, stdout=out)
         with patch.object(ls.subprocess, "run", return_value=proc):
             failing = ls.failing_services()
         self.assertEqual(failing.get("com.ai5phut.drama-pipeline"), 78)
-        self.assertEqual(failing.get("com.ai5phut.reddit-drama"), 1)
+        self.assertEqual(failing.get("com.ai5phut.drama-health"), 1)
         self.assertNotIn("com.ai5phut.pipeline", failing)
         self.assertNotIn("com.apple.something", failing)
 
@@ -227,7 +227,7 @@ class TestCheckFailingAndHeal(unittest.TestCase):
         fake_bot = MagicMock()
         fake_bot.send_alert = lambda msg: sent.append(msg)
         with patch.object(ls, "failing_services",
-                          return_value={"com.ai5phut.reddit-drama": 1}), \
+                          return_value={"com.ai5phut.drama-health": 1}), \
              patch.object(ls, "reload_service") as reload_mock, \
              patch.dict(sys.modules, {"notifier.telegram_bot": fake_bot}):
             ls._check_failing_and_heal(self_label=None, heal=True)

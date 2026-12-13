@@ -81,11 +81,12 @@ KHÔNG cứu (nó chỉ restart process đã chết).
 
 ## Danh sách service
 
+(`./install.sh` tự gỡ job cũ không còn trong repo nếu máy còn load nó.)
+
 | Service | Lịch chạy |
 |---------|-----------|
 | `com.ai5phut.pipeline` | 07:00 sáng — pipeline AI |
 | `com.ai5phut.bot` | liên tục — Telegram bot (approve/reject, seed, review) |
-| `com.ai5phut.reddit-drama` | 06:06 sáng — Reddit drama collector (Phase 2) |
 | `com.ai5phut.drama-health` | 06:30 + 18:30 — alert collector im lặng >2 ngày |
 | `com.ai5phut.token-health` | 08:00 sáng — kiểm tra OAuth token mọi kênh YouTube, alert nếu thu hồi/hết hạn (issue #94) |
 | `com.ai5phut.asset-key-health` | 08:10 sáng — kiểm tra API key Pexels/Replicate, alert nếu hỏng/thiếu (follow-up #94) |
@@ -109,8 +110,6 @@ Mỗi lượt log `files_deleted=N bytes_freed=M` vào `logs/disk_cleanup_*.log`
 # Xem log
 tail -f ~/ContentCreator/content-pipeline/logs/bot_stdout.log
 tail -f ~/ContentCreator/content-pipeline/logs/pipeline_stdout.log
-tail -f ~/ContentCreator/content-pipeline/logs/reddit_drama.log       # rotating app log (14 ngày)
-tail -f ~/ContentCreator/content-pipeline/logs/reddit_drama_stdout.log
 ```
 
 ## Quản lý
@@ -124,9 +123,6 @@ cd ~/ContentCreator/content-pipeline && python3 main.py
 
 # Chạy bot thủ công (foreground)
 cd ~/ContentCreator/content-pipeline && python3 main.py --bot
-
-# Chạy Reddit Drama collector thủ công
-cd ~/ContentCreator/content-pipeline && python3 -m collectors.reddit_drama_collector
 
 # Chạy health check thủ công
 cd ~/ContentCreator/content-pipeline && python3 -m storage.collector_health
