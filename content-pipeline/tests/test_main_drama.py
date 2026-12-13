@@ -588,7 +588,6 @@ class TestRunDaily(RenderBase):
         import collectors.hf_drama_importer as hf
         with patch.object(main_drama.config, "HF_DRAMA_DAILY_ENABLED", True), \
              patch.object(main_drama.config, "HF_DRAMA_DAILY_MODE", "cursor"), \
-             patch("collectors.reddit_drama_collector.collect_all_drama", return_value=0), \
              patch("collectors.lemmy_drama_collector.collect_all_lemmy", return_value=0), \
              patch("collectors.hf_drama_importer.import_daily",
                    side_effect=hf.HFDatasetUnavailableError("viewer down")), \
@@ -616,7 +615,6 @@ class TestRunDaily(RenderBase):
         conn.close()
 
         with patch.object(main_drama.config, "HF_DRAMA_DAILY_ENABLED", False), \
-             patch("collectors.reddit_drama_collector.collect_all_drama", return_value=0), \
              patch("collectors.lemmy_drama_collector.collect_all_lemmy", return_value=0), \
              patch("collectors.gsheet_drama_importer.collect_all_gsheet", return_value=0), \
              patch.object(main_drama, "_send_summary_safe"):
@@ -635,13 +633,11 @@ class TestRunDaily(RenderBase):
         self._seed_scored(3)
         with patch.object(main_drama.config, "DRAMA_SCORED_STOCK_MIN", 3), \
              patch.object(main_drama.config, "HF_DRAMA_DAILY_ENABLED", True), \
-             patch("collectors.reddit_drama_collector.collect_all_drama") as rd, \
              patch("collectors.lemmy_drama_collector.collect_all_lemmy") as lm, \
              patch("collectors.hf_drama_importer.import_daily") as hf, \
              patch("processors.drama_scorer.score_all_pending") as sc, \
              patch.object(main_drama, "_send_summary_safe"):
             summary = main_drama.run_daily(steps=["collect", "score"])
-        rd.assert_not_called()
         lm.assert_not_called()
         hf.assert_not_called()
         sc.assert_not_called()
@@ -657,8 +653,6 @@ class TestRunDaily(RenderBase):
         self._seed_scored(2)
         with patch.object(main_drama.config, "DRAMA_SCORED_STOCK_MIN", 3), \
              patch.object(main_drama.config, "HF_DRAMA_DAILY_ENABLED", False), \
-             patch("collectors.reddit_drama_collector.collect_all_drama",
-                   return_value=0) as rd, \
              patch("collectors.lemmy_drama_collector.collect_all_lemmy",
                    return_value=0) as lm, \
              patch("collectors.gsheet_drama_importer.collect_all_gsheet",
@@ -667,18 +661,32 @@ class TestRunDaily(RenderBase):
                    return_value=0) as sc, \
              patch.object(main_drama, "_send_summary_safe"):
             summary = main_drama.run_daily(steps=["collect", "score"])
-        rd.assert_called_once()
         lm.assert_called_once()
         sc.assert_called_once()
         self.assertIn("collected", summary)
         self.assertIn("scored", summary)
         self.assertNotIn("collect_score_skipped", summary)
 
+    def test_collect_never_calls_reddit(self):
+        fake = MagicMock()
+        fake.collect_all_drama.side_effect = AssertionError("reddit called")
+        with patch.dict(sys.modules, {"collectors.reddit_drama_collector": fake}), \
+             patch.object(main_drama.config, "HF_DRAMA_DAILY_ENABLED", False), \
+             patch.object(main_drama.config, "DRAMA_SCORED_STOCK_MIN", 0), \
+             patch("collectors.lemmy_drama_collector.collect_all_lemmy", return_value=1) as lm, \
+             patch("collectors.gsheet_drama_importer.collect_all_gsheet", return_value=2) as gs, \
+             patch.object(main_drama, "_send_summary_safe"):
+            summary = main_drama.run_daily(steps=["collect"])
+        fake.collect_all_drama.assert_not_called()
+        lm.assert_called_once()
+        gs.assert_called_once()
+        self.assertEqual(summary["collected"], 3)
+        self.assertEqual(summary["errors"], [])
+
     def test_hf_hard_error_is_surfaced_in_summary(self):
         import collectors.hf_drama_importer as hf
         with patch.object(main_drama.config, "HF_DRAMA_DAILY_ENABLED", True), \
              patch.object(main_drama.config, "HF_DRAMA_DAILY_MODE", "cursor"), \
-             patch("collectors.reddit_drama_collector.collect_all_drama", return_value=0), \
              patch("collectors.lemmy_drama_collector.collect_all_lemmy", return_value=0), \
              patch("collectors.hf_drama_importer.import_daily",
                    side_effect=hf.HFImportError("real bug")), \
