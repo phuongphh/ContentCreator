@@ -64,9 +64,6 @@ from storage.database import (
     update_video_publish_url, set_video_subtitles_burned,
 )
 from collectors.rss_collector import collect_all_feeds
-from collectors.twitter_collector import collect_all_twitter
-from collectors.reddit_collector import collect_all_reddit
-from collectors.producthunt_collector import collect_producthunt
 from processors.rule_filter import filter_pending_articles
 from processors.ai_scorer import score_all_pending
 from processors.ai_analyzer import analyze_top_articles, no_analysis_reason
@@ -168,9 +165,6 @@ def run_pipeline(force_video: str | None = None):
     total_new = 0
     for name, collector_fn in [
         ("RSS", collect_all_feeds),
-        ("Twitter", collect_all_twitter),
-        ("Reddit", collect_all_reddit),
-        ("Product Hunt", collect_producthunt),
     ]:
         try:
             count = collector_fn()
@@ -582,14 +576,6 @@ def _publish_to_platform(video: dict, platform: str) -> str | None:
             description=video.get("youtube_description", ""),
             is_short=True,
         )
-    elif platform == "tiktok":
-        from publisher.tiktok_uploader import upload_video
-        result = upload_video(
-            video_path,
-            caption=video.get("tiktok_caption", ""),
-            hashtags=video.get("tiktok_hashtags", ""),
-        )
-        return f"tiktok://publish/{result}" if result else None
     else:
         logger.warning("Unknown platform: %s", platform)
         return None
