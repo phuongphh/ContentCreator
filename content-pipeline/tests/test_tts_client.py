@@ -1,5 +1,5 @@
-"""Tests for video.tts_client — SSL hardening (Phase 0 / V0.1), flow v1 (job
-API) và flow v2 (endpoint /v1/audio/speech đồng bộ, mặc định).
+"""Tests for video.tts_client — SSL hardening (Phase 0 / V0.1), flow job API
+(submit -> poll -> result).
 
 Không test nào chạm mạng: mọi opener đều được mock.
 """

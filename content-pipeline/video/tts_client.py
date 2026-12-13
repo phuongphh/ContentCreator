@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 """
-TTS Client — Wrapper cho Núi Trúc TTS API (v1 async job flow, v2 đồng bộ).
+TTS Client — Wrapper cho Núi Trúc TTS API (async job flow).
 
-Hai version sống song song, chọn bằng ``config.TTS_API_VERSION``:
-
-**v1 (mặc định)** — job API bất đồng bộ trên ``config.TTS_API_URL``
+Job API bất đồng bộ trên ``config.TTS_API_URL``
 (https://tts.nuitruc.ai/api/tts), 3 bước để không giữ kết nối lâu:
 
   1. POST {base}/submit        {"text", "voice_id", "speed"} -> {"job_id": ...}
@@ -14,17 +12,9 @@ Hai version sống song song, chọn bằng ``config.TTS_API_VERSION``:
   3. GET  {base}/result/<id>   download the WAV (one-shot; 404 on a 2nd call —
                                job đã bị xoá, đó là hành vi bình thường)
 
-**v2 (tuỳ chọn, TTS_API_VERSION=v2)** — endpoint kiểu OpenAI, ĐỒNG BỘ, một
-request duy nhất:
-
-    POST {config.TTS_V2_API_URL}          (https://tts2.nuitruc.ai/v1/audio/speech)
-    Authorization: Bearer {config.TTS_API_KEY}     # BẮT BUỘC ở v2
-    {"model", "input", "voice", "cfg_value", "inference_timesteps", "speed"}
-    -> body CHÍNH LÀ bytes audio (không còn job_id / poll / download)
-
-Cả hai đường đều đi qua cùng một tầng HTTP (secure-by-default SSL, phân loại
-lỗi, retry chỉ cho 429/5xx). Mọi bước có trần thời gian (TTS_V2_TIMEOUT cho v2;
-TTS_REQUEST_TIMEOUT / TTS_POLL_TIMEOUT / TTS_POLL_MAX_FAILURES cho v1) nên
+Mọi request đi qua cùng một tầng HTTP (secure-by-default SSL, phân loại lỗi,
+retry chỉ cho 429/5xx). Mọi bước có trần thời gian (TTS_REQUEST_TIMEOUT /
+TTS_POLL_TIMEOUT / TTS_POLL_MAX_FAILURES) nên
 endpoint treo vẫn fail nhanh để chain fallback (video.tts.factory) tiếp quản
 thay vì ăn hết cửa sổ cron (issue #58).
 """
@@ -86,9 +76,8 @@ def synthesize_for_track(text: str, track: str, output_path: str) -> str | None:
     """Synthesize using the voice + speed configured for `track` ('ai' | 'drama').
 
     Voice/speed resolve from config.tts_profile_for_track (single source of
-    truth): ai → voice1, drama → preset_my_duyen; tốc độ mặc định theo version
-    API (v2: 0.8 cả hai track — hai engine đọc khác nhau; v1: 1.5 / 1.0). Tất
-    cả env-overridable. An empty voice id → provider default voice (silently
+    truth): ai → voice1, drama → preset_my_duyen; tốc độ mặc định 1.0 cho cả
+    hai track. Tất cả env-overridable. An empty voice id → provider default voice (silently
     reusing a default voice is far safer than producing no audio).
     """
     voice_id, speed = config.tts_profile_for_track(track)
@@ -205,28 +194,19 @@ def _error_detail(exc: Exception | None) -> str:
 
 
 def _open_with_retry(opener, url: str, *, data: bytes | None, timeout: int,
-                     what: str, headers_out: dict | None = None) -> bytes | None:
+                     what: str) -> bytes | None:
     """Run one HTTP request through the shared retry / fail-fast loop.
 
     Retries only fast transient HTTP errors (429/5xx) with exponential backoff;
     timeouts, SSL and other errors fail fast so the provider fallback chain can
     take over (issue #58). Returns the raw response body on success, else None.
     Errors are logged without leaking the Authorization header.
-
-    ``headers_out``: optional dict filled with the RESPONSE headers on success
-    (v2 needs Content-Type to tell audio bytes from a JSON error served with
-    HTTP 200).
     """
     last_exc: Exception | None = None
     for attempt in range(1, TTS_MAX_RETRIES + 1):
         try:
             req = Request(url, data=data, headers=_headers())
             with opener.open(req, timeout=timeout) as resp:
-                if headers_out is not None:
-                    try:
-                        headers_out.update(dict(resp.headers.items()))
-                    except Exception:  # pragma: no cover - exotic response objects
-                        pass
                 return resp.read()
         except (ssl.SSLError, URLError, HTTPError, OSError) as e:
             last_exc = e
@@ -248,16 +228,6 @@ def _open_with_retry(opener, url: str, *, data: bytes | None, timeout: int,
     else:
         logger.error("TTS %s failed: %s", what, _error_detail(last_exc))
     return None
-
-
-def _use_v2() -> bool:
-    """Núi Trúc v2 đã bị gỡ; luôn dùng v1 (giữ tên cho video/tts/nuitruc.py)."""
-    return False
-
-
-def _v2_endpoint() -> str:
-    """Không còn endpoint v2."""
-    return ""
 
 
 def _submit_job(opener, text: str, voice_id: str | None = None,
@@ -323,9 +293,9 @@ def _await_job(opener, job_id: str) -> bool:
 
 def _tts_single(text: str, output_path: str, voice_id: str | None = None,
                 speed: float | None = None) -> str | None:
-    """Synthesize one text chunk via Núi Trúc TTS (v1 job API | v2 đồng bộ).
+    """Synthesize one text chunk via Núi Trúc TTS (job API).
 
-    v1: submit -> poll /status -> download /result (one-shot). Returns the output
+    submit -> poll /status -> download /result (one-shot). Returns the output
     path on success, else None so the factory can fall back to the next provider.
     The /result download is fetched into memory then written, and is retried only
     on transient 5xx (which means it was NOT delivered, so the one-shot job is not
@@ -333,9 +303,6 @@ def _tts_single(text: str, output_path: str, voice_id: str | None = None,
 
     ``voice_id`` (Phase 4) overrides ``config.TTS_VOICE_ID`` and ``speed``
     (per-track) overrides ``config.TTS_VOICE_SPEED`` for this call only.
-
-    Khi ``config.TTS_API_VERSION`` là v2 (tuỳ chọn) thì cả flow này được thay
-    bằng một request đồng bộ tới endpoint v2 (_tts_v2_single).
     """
     # Secure-by-default opener (verifies TLS unless TTS_ALLOW_INSECURE_SSL).
     opener = _build_opener()
@@ -409,7 +376,7 @@ if __name__ == "__main__":
 
     if args.say:
         # Gọi thẳng provider Núi Trúc (không qua factory) để lỗi KHÔNG bị che
-        # bởi fallback sang edge — smoke test phải nói thật là v2 sống hay chết.
+        # bởi fallback sang edge — smoke test phải nói thật là API sống hay chết.
         path = _tts_single(args.say, args.out, voice_id=voice, speed=speed)
         if path:
             print(f"OK: {path} ({get_audio_duration(path):.1f}s)")

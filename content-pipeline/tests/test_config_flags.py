@@ -75,7 +75,7 @@ class TestFlagDefaults(unittest.TestCase):
         for dirpath, dirs, files in os.walk(root):
             dirs[:] = [d for d in dirs if d not in ("tests", ".git")]
             for fn in files:
-                if not fn.endswith(".py") or fn == "nuitruc.py":
+                if not fn.endswith(".py"):
                     continue
                 with open(os.path.join(dirpath, fn), encoding="utf-8") as f:
                     text = f.read()
