@@ -416,19 +416,9 @@ def _create_video(narrative: str, video_type: str, date_str: str,
     burn_srt = srt_path if burn else None
     if not burn:
         logger.info("Burn-in disabled for %s video — will use caption track", video_type)
-    # Composer engine selector (P2): MoviePy optional, FFmpeg default.
-    if config.COMPOSER_ENGINE == "moviepy":
-        from video.composer_moviepy import compose as compose_fn
-    else:
-        compose_fn = compose_video
-    result = compose_fn(audio_path, burn_srt, video_path,
-                        video_type=video_type, bg_video=bg_video,
-                        bg_videos=bg_videos)
-    if not result and config.COMPOSER_ENGINE == "moviepy":
-        logger.warning("MoviePy compose failed — falling back to ffmpeg engine")
-        result = compose_video(audio_path, burn_srt, video_path,
-                               video_type=video_type, bg_video=bg_video,
-                               bg_videos=bg_videos)
+    result = compose_video(audio_path, burn_srt, video_path,
+                           video_type=video_type, bg_video=bg_video,
+                           bg_videos=bg_videos)
     if not result:
         logger.error("Video composition failed for video %d", video_id)
         return None

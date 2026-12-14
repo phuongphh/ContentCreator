@@ -105,11 +105,6 @@ def parse_listing(raw_json) -> list[dict]:
     return posts
 
 
-# Cap how many posts per Q&A community we fetch comments for (bounds requests —
-# each Q&A post costs one extra comment-list call).
-_MAX_QA_POSTS_PER_RUN = 20
-
-
 def _get_json(url: str, label: str) -> dict | None:
     """GET a Lemmy JSON endpoint with retry. Returns parsed JSON, or None.
 
@@ -150,70 +145,6 @@ def _fetch_community(community: str, sort: str = "TopDay") -> dict | None:
     return _get_json(f"{config.LEMMY_INSTANCE}/api/v3/post/list?{query}", f"community {community}")
 
 
-def _fetch_comments(post_id) -> dict | None:
-    """GET a post's top-level comments (max_depth=1, sorted Top). None on failure."""
-    query = urlencode({
-        "post_id": post_id, "sort": "Top",
-        "limit": config.LEMMY_QA_TOP_COMMENTS * 3, "max_depth": 1, "type_": "All",
-    })
-    return _get_json(f"{config.LEMMY_INSTANCE}/api/v3/comment/list?{query}", f"comments {post_id}")
-
-
-def parse_comments(raw_json) -> list[dict]:
-    """Extract {content, score, removed} from a /comment/list response. Pure."""
-    try:
-        raw = raw_json["comments"]
-    except (KeyError, TypeError):
-        return []
-    if not isinstance(raw, list):
-        return []
-    out = []
-    for cv in raw:
-        if not isinstance(cv, dict):
-            continue
-        c = cv.get("comment", {}) or {}
-        counts = cv.get("counts", {}) or {}
-        out.append({
-            "content": (c.get("content") or "").strip(),
-            "score": counts.get("score", 0) or 0,
-            "removed": bool(c.get("removed", False) or c.get("deleted", False)),
-        })
-    return out
-
-
-def fetch_top_comments(post_id) -> list[str] | None:
-    """Top answers for a post: filtered, best-first. None if the fetch failed.
-
-    Comments come Top-sorted from the API, so the first ones that pass the
-    quality filters are the highest-scored.
-    """
-    raw = _fetch_comments(post_id)
-    if raw is None:
-        return None
-    good: list[str] = []
-    for c in parse_comments(raw):
-        if c["removed"] or c["content"] in _REMOVED_SENTINELS:
-            continue
-        if c["score"] < config.LEMMY_QA_MIN_COMMENT_SCORE:
-            continue
-        if len(c["content"]) < config.LEMMY_QA_MIN_COMMENT_CHARS:
-            continue
-        good.append(c["content"])
-        if len(good) >= config.LEMMY_QA_TOP_COMMENTS:
-            break
-    return good
-
-
-def _build_qa_content(title: str, body: str, answers: list[str]) -> str:
-    """Assemble "question (+ optional body) + selected answers" into raw content."""
-    parts = [title.strip()]
-    body = body.strip()
-    if body and body not in _REMOVED_SENTINELS:
-        parts.append(body)
-    parts.extend(answers)
-    return "\n\n".join(p for p in parts if p)
-
-
 def fetch_community_top(community: str) -> list[dict]:
     """Fetch + parse a community's top-of-day listing.
 
@@ -228,20 +159,12 @@ def fetch_community_top(community: str) -> list[dict]:
     return posts
 
 
-def _is_qa_community(community: str) -> bool:
-    """True if `community` is an AskReddit-style (comments-are-the-story) source."""
-    return community in config.LEMMY_QA_COMMUNITIES
-
-
 def collect_community(community: str) -> int:
     """Collect eligible posts from one community into `stories`. Returns new count.
 
-    AskReddit-style communities (config.LEMMY_QA_COMMUNITIES) go through the Q&A
-    path (question + top comments); everything else is body-story mode.
+    Body-story mode only: the post body is the story.
     """
     posts = fetch_community_top(community)
-    if _is_qa_community(community):
-        return _collect_qa(community, posts)
     return _collect_stories(community, posts)
 
 
@@ -287,67 +210,6 @@ def _collect_stories(community: str, posts: list[dict]) -> int:
             skipped_removed, skipped_stickied, skipped_empty,
         )
     logger.info("Collected %d new drama stories from Lemmy %s", count, community)
-    return count
-
-
-def _collect_qa(community: str, posts: list[dict]) -> int:
-    """Q&A mode: assemble question + top comments (AskReddit-style)."""
-    count = 0
-    processed = 0
-    skipped_dup = skipped_nsfw = skipped_low = skipped_stickied = skipped_thin = 0
-
-    for post in posts:
-        if processed >= _MAX_QA_POSTS_PER_RUN:
-            break
-        if post["stickied"]:
-            skipped_stickied += 1
-            continue
-        if post["nsfw"]:
-            skipped_nsfw += 1
-            continue
-        if post["score"] < config.LEMMY_MIN_SCORE:
-            skipped_low += 1
-            continue
-        # Với Q&A, danh tính là CÂU HỎI (câu trả lời còn chưa tải về, và
-        # cùng một câu hỏi có thể ra bộ trả lời khác nhau mỗi lần cào) —
-        # dùng CÙNG biểu thức này ở cả dedupe_check lẫn insert để vân tay
-        # lưu xuống khớp với vân tay đã kiểm (issue #120).
-        identity = f"{post['title']}\n{post['body']}".strip()
-        if dedupe_check(post["source_id"], content=identity):
-            skipped_dup += 1
-            continue
-
-        # Q&A posts don't need a body — the answers are the content.
-        answers = fetch_top_comments(post["id"])
-        processed += 1
-        if answers is None:
-            continue  # comment fetch failed for this post; skip, keep going
-        if len(answers) < config.LEMMY_QA_MIN_COMMENTS:
-            skipped_thin += 1  # not enough good answers to make a story
-            continue
-
-        insert_story(
-            source="lemmy",
-            source_id=post["source_id"],
-            raw_content=_build_qa_content(post["title"], post["body"], answers),
-            dedupe_text=identity,
-            track="drama",
-            title=post["title"],
-            metadata={
-                "community": community, "score": post["score"], "url": post["url"],
-                "format": "qa", "num_answers": len(answers),
-            },
-        )
-        count += 1
-
-    if any((skipped_dup, skipped_nsfw, skipped_low, skipped_stickied, skipped_thin)):
-        logger.info(
-            "Lemmy %s (Q&A) skipped: %d dup, %d nsfw, %d below %d score, "
-            "%d stickied, %d too-few-answers",
-            community, skipped_dup, skipped_nsfw, skipped_low, config.LEMMY_MIN_SCORE,
-            skipped_stickied, skipped_thin,
-        )
-    logger.info("Collected %d new Q&A drama stories from Lemmy %s", count, community)
     return count
 
 
