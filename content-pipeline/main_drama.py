@@ -509,15 +509,11 @@ def run_daily(steps: list[str] | None = None, limit: int | None = None) -> dict:
         # near-empty, the 270K-row AITA dump is the only dependable well of real
         # drama, and a drama channel doesn't need "thời sự". Default mode
         # "cursor" walks the static dump forward a fresh slice each day (never
-        # re-imports the same rows); "newest" is only for a confirmed-updating
-        # dataset. Best-effort; deep backfill remains the manual CLI tool.
+        # re-imports the same rows). Best-effort; deep backfill remains the manual CLI tool.
         if config.HF_DRAMA_DAILY_ENABLED:
             try:
-                from collectors.hf_drama_importer import import_daily, import_dataset
-                if config.HF_DRAMA_DAILY_MODE == "newest":
-                    collected += import_dataset(newest=True, limit=config.HF_DAILY_LIMIT)
-                else:
-                    collected += import_daily(limit=config.HF_DAILY_LIMIT)
+                from collectors.hf_drama_importer import import_daily
+                collected += import_daily(limit=config.HF_DAILY_LIMIT)
             except Exception as e:
                 # HF is best-effort. When datasets-server is down the importer now
                 # falls back to the raw CSV on the Hub (issue #92), so this except
