@@ -11,7 +11,7 @@ chỉ cần sửa registry này.
 Xem docs/current/phase-1-detailed.md mục 3.1.
 """
 
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 
 class Channel(TypedDict):
@@ -20,7 +20,7 @@ class Channel(TypedDict):
     name: str                   # Tên hiển thị (placeholder cho tới khi branding chốt)
     format_long: bool           # Có đăng video dài không
     format_shorts: bool         # Có đăng video ngắn/Shorts không
-    oauth_token_env: str        # Tên biến môi trường chứa OAuth token cho kênh này
+    oauth_token_env: NotRequired[str]  # Biến môi trường chứa OAuth token (chỉ kênh YouTube)
     tts_voice_profile: str      # Voice profile TTS mặc định cho kênh này
 
 
@@ -50,7 +50,6 @@ CHANNELS: dict[str, Channel] = {
         "name": "@phuong.contentlab",          # TODO: cập nhật đúng handle thật (account 2p.broadcast@gmail.com)
         "format_long": False,
         "format_shorts": True,
-        "oauth_token_env": "TIKTOK_TOKEN",
         "tts_voice_profile": "auto",           # chọn theo track của video
     },
 }

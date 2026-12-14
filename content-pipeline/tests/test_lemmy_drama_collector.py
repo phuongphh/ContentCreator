@@ -131,8 +131,7 @@ class TestNoQaMode(_LemmyDBTest):
 
     def test_body_story_mode_even_if_listed_qa(self):
         posts = lemmy.parse_listing(_listing(_post(1, body="Real body", score=50)))
-        with patch.object(lemmy.config, "LEMMY_QA_COMMUNITIES", ["asklemmy@lemmy.world"]), \
-             patch.object(lemmy.config, "LEMMY_MIN_SCORE", 10), \
+        with patch.object(lemmy.config, "LEMMY_MIN_SCORE", 10), \
              patch.object(lemmy, "fetch_community_top", return_value=posts):
             self.assertEqual(lemmy.collect_community("asklemmy@lemmy.world"), 1)
         story = stories.get_pending(track="drama")[0]

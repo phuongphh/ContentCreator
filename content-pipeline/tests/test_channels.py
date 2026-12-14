@@ -21,7 +21,7 @@ class TestChannelRegistry(unittest.TestCase):
     def test_each_channel_has_required_fields(self):
         required = {
             "platform", "track", "name", "format_long",
-            "format_shorts", "oauth_token_env", "tts_voice_profile",
+            "format_shorts", "tts_voice_profile",
         }
         for key, channel in channels.CHANNELS.items():
             missing = required - channel.keys()
@@ -29,6 +29,12 @@ class TestChannelRegistry(unittest.TestCase):
 
     def test_default_track_is_ai_for_ai_youtube(self):
         self.assertEqual(channels.get_channel("ai_youtube")["track"], "ai")
+
+
+class TestTiktokNoToken(unittest.TestCase):
+    def test_tiktok_main_has_no_token_variable(self):
+        self.assertIn("tiktok_main", channels.CHANNELS)
+        self.assertNotIn("oauth_token_env", channels.CHANNELS["tiktok_main"])
 
 
 class TestGetChannel(unittest.TestCase):

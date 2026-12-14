@@ -19,9 +19,6 @@ edge-tts>=6.1
 #   pip install faster-whisper
 # faster-whisper>=1.0
 
-# Optional (P2): composer engine / web UI. Each is lazy-imported and the
-# pipeline falls back gracefully when absent. Install only what you enable:
-#   pip install moviepy      # COMPOSER_ENGINE=moviepy
+# Optional: web UI. Lazy-imported; install only if you use it:
 #   pip install streamlit    # local web preview: streamlit run webui/app.py
-# moviepy>=2.0
 # streamlit>=1.30

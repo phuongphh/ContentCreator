@@ -32,7 +32,7 @@ class TestFlagDefaults(unittest.TestCase):
         # Reload config with a clean env so defaults are deterministic.
         self._saved = {}
         for key in ("SUBTITLE_TIMING_MODE", "BACKGROUND_MODE", "TTS_PROVIDER",
-                    "TTS_API_URL", "COMPOSER_ENGINE",
+                    "TTS_API_URL",
                     "ENABLE_BGM", "TTS_ALLOW_INSECURE_SSL", "BURN_SUBTITLES"):
             self._saved[key] = os.environ.pop(key, None)
         _reload_config_ignoring_dotenv()
@@ -82,8 +82,19 @@ class TestFlagDefaults(unittest.TestCase):
                 for name in names:
                     self.assertNotIn(name, text, f"{name} in {fn}")
 
-    def test_composer_engine_default_is_ffmpeg(self):
-        self.assertEqual(config.COMPOSER_ENGINE, "ffmpeg")
+    def test_removed_variables_absent(self):
+        for name in ("COMPOSER_ENGINE", "REDDIT_ENABLED", "REDDIT_CLIENT_ID",
+                     "LEMMY_QA_COMMUNITIES", "TWITTER_BEARER_TOKEN",
+                     "PRODUCTHUNT_API_TOKEN", "TIKTOK_ACCESS_TOKEN", "TIKTOK_TOKEN",
+                     "TIKTOK_OPEN_ID", "YOUTUBE_AI_CHANNEL_ID",
+                     "YOUTUBE_DRAMA_CHANNEL_ID", "HF_DRAMA_DAILY_MODE"):
+            self.assertFalse(hasattr(config, name), name)
+
+    def test_validate_flags_source_has_no_removed_names(self):
+        import inspect
+        src = inspect.getsource(config.validate_flags)
+        for name in ("COMPOSER_ENGINE", "REDDIT", "LEMMY_QA", "TIKTOK"):
+            self.assertNotIn(name, src)
 
     def test_bgm_default_off(self):
         self.assertFalse(config.ENABLE_BGM)
@@ -115,7 +126,10 @@ class TestTtsProfileForTrack(unittest.TestCase):
         _reload_config_ignoring_dotenv()
 
     def test_defaults_ai_and_drama(self):
-        self._reload_with(TTS_VOICE_SPEED_AI="", TTS_VOICE_SPEED_DRAMA="")
+        os.environ.pop("TTS_VOICE_SPEED_AI", None)
+        self._reload_with(TTS_VOICE_SPEED_DRAMA="")
+        os.environ.pop("TTS_VOICE_SPEED_AI", None)
+        _reload_config_ignoring_dotenv()
         self.assertEqual(config.tts_profile_for_track("ai"), ("voice1", 1.0))
         self.assertEqual(config.tts_profile_for_track("drama"),
                          ("preset_my_duyen", 1.0))
@@ -182,14 +196,14 @@ class TestValidateFlags(unittest.TestCase):
         importlib.reload(config)
         import logging
         from unittest.mock import MagicMock
-        original = config.COMPOSER_ENGINE
+        original = config.BACKGROUND_MODE
         try:
-            config.COMPOSER_ENGINE = "nope"
+            config.BACKGROUND_MODE = "nope"
             mock_logger = MagicMock(spec=logging.Logger)
             config.validate_flags(mock_logger)
             mock_logger.warning.assert_called()
         finally:
-            config.COMPOSER_ENGINE = original
+            config.BACKGROUND_MODE = original
 
 
 if __name__ == "__main__":

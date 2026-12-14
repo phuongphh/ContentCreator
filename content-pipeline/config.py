@@ -56,62 +56,23 @@ BOT_WATCHDOG_HANDLE_TIMEOUT = int(os.getenv("BOT_WATCHDOG_HANDLE_TIMEOUT", "1800
 # Khoảng cách tối thiểu giữa 2 tin tới CÙNG một chat (giây). 0 = tắt pacing.
 TELEGRAM_MIN_SEND_INTERVAL = float(os.getenv("TELEGRAM_MIN_SEND_INTERVAL", "1.0"))
 # Trần cho `retry_after` Telegram trả về: giá trị điên (hàng giờ) không được
-# treo cron/bot — cùng nguyên tắc REDDIT_RETRY_AFTER_CAP.
+# treo cron/bot.
 TELEGRAM_RETRY_AFTER_CAP = float(os.getenv("TELEGRAM_RETRY_AFTER_CAP", "60"))
 # Số lần thử LẠI tối đa cho một call (sau lần đầu).
 TELEGRAM_SEND_RETRIES = int(os.getenv("TELEGRAM_SEND_RETRIES", "3"))
 # Tổng thời gian NGỦ tối đa cho một call (giây) — chặn trên để watchdog pha
 # poll (BOT_WATCHDOG_POLL_TIMEOUT=180) không chém nhầm một lần retry hợp lệ.
 TELEGRAM_RETRY_BUDGET = float(os.getenv("TELEGRAM_RETRY_BUDGET", "90"))
-TWITTER_BEARER_TOKEN = os.getenv("TWITTER_BEARER_TOKEN", "")
-PRODUCTHUNT_API_TOKEN = os.getenv("PRODUCTHUNT_API_TOKEN", "")
 
 # --- HTTP User-Agent dùng chung (issue #97) ---
 # Cloudflare chặn User-Agent mặc định "Python-urllib/3.x" của urllib (error
 # code 1010) → Pexels/Replicate trả 403 dù key hoàn toàn đúng. MỌI request
 # urllib tới các API sau CDN/WAF phải gửi UA này thay vì để urllib tự điền.
-# (Reddit/Lemmy có UA riêng theo quy định API của họ — REDDIT_USER_AGENT/
-# LEMMY_USER_AGENT bên dưới, không dùng chung cái này.)
+# (Lemmy có UA riêng — LEMMY_USER_AGENT bên dưới, không dùng chung cái này.)
 HTTP_USER_AGENT = os.getenv(
     "HTTP_USER_AGENT", "Mozilla/5.0 (compatible; ContentPipelineBot/1.0)"
 )
 
-# --- Reddit API (issue #78) ---
-# Root cause of #78: unauthenticated requests to www.reddit.com/*.json and
-# .rss are aggressively rate-limited (429) and blocked (403), especially from
-# datacenter IPs. Reddit's supported path is OAuth2. When a client id/secret is
-# configured, collectors/reddit_client.py uses the app-only (client_credentials)
-# grant against oauth.reddit.com — a documented ~100 req/min budget that bypasses
-# the block.
-#
-# HOWEVER (issue #78 follow-up): Reddit killed *self-service* API app creation in
-# Nov 2025 (Responsible Builder Policy) — a fresh install can no longer create an
-# app to get these credentials without a manual, multi-week approval that
-# routinely rejects small personal projects. So Reddit collection is now OFF by
-# default (REDDIT_ENABLED below): collectors skip Reddit entirely rather than hit
-# the unauthenticated endpoints, which both fail AND re-flag the source IP. The
-# Drama track instead runs on manual seeds (notifier/seed_bot.py) + other sources.
-#
-# If you DO obtain approved OAuth credentials, set REDDIT_ENABLED=1 and fill
-# REDDIT_CLIENT_ID/SECRET — collection resumes via oauth.reddit.com with no other
-# code change. The User-Agent MUST be unique and descriptive per Reddit's API
-# rules. Format: <platform>:<app id>:<version> (by /u/<your-username>).
-REDDIT_ENABLED = os.getenv("REDDIT_ENABLED", "0") == "1"
-REDDIT_CLIENT_ID = os.getenv("REDDIT_CLIENT_ID", "")
-REDDIT_CLIENT_SECRET = os.getenv("REDDIT_CLIENT_SECRET", "")
-REDDIT_USER_AGENT = os.getenv(
-    "REDDIT_USER_AGENT",
-    "python:ai5phut-content-pipeline:1.1 (by /u/ai5phut_bot)",
-)
-REDDIT_TIMEOUT = int(os.getenv("REDDIT_TIMEOUT", "15"))          # per-request socket timeout (s)
-REDDIT_MAX_RETRIES = int(os.getenv("REDDIT_MAX_RETRIES", "3"))   # retries for 429/5xx/network
-REDDIT_RETRY_BACKOFF = int(os.getenv("REDDIT_RETRY_BACKOFF", "2"))  # backoff base (s): 2, 4, 8...
-# Minimum spacing between Reddit calls. With OAuth the budget is ~100 req/min
-# so 1s is plenty; without OAuth we go slower to avoid tripping the throttle.
-REDDIT_MIN_INTERVAL = float(os.getenv("REDDIT_MIN_INTERVAL", "1.0"))
-# Cap how long a 429 Retry-After may park the run — Reddit usually returns a few
-# seconds, but we never want a pathological value to stall the whole cron window.
-REDDIT_RETRY_AFTER_CAP = float(os.getenv("REDDIT_RETRY_AFTER_CAP", "60"))
 
 # RSS Feeds
 RSS_FEEDS = [
@@ -124,10 +85,6 @@ RSS_FEEDS = [
     "https://arstechnica.com/ai/feed/",                       # Ars Technica AI
     # Vietnamese tech news
     "https://vnexpress.net/rss/khoa-hoc-cong-nghe.rss",      # VnExpress Công nghệ
-    # NOTE: Reddit r/ChatGPT + r/artificial are collected by
-    # collectors/reddit_collector.py via the authenticated JSON API (issue #78),
-    # NOT here — the www.reddit.com/*.rss endpoints are blocked (403/429) for
-    # unauthenticated clients and duplicated those two subreddits anyway.
 ]
 
 # Twitter accounts to follow
@@ -216,18 +173,13 @@ SUBTITLE_FONTSIZE_SHORT = 64    # Font size for Shorts/TikTok
 # --- Publisher ---
 YOUTUBE_CLIENT_SECRETS = os.getenv("YOUTUBE_CLIENT_SECRETS", "")   # Path to OAuth2 client_secret.json
 YOUTUBE_TOKEN_FILE = state_path('credentials/youtube-token.json', os.path.join(os.path.dirname(__file__), "publisher", ".youtube_token.json"))
-TIKTOK_ACCESS_TOKEN = os.getenv("TIKTOK_ACCESS_TOKEN", "")
 
 # --- Multi-channel credentials (Phase 1 — Multi-channel Foundation) ---
 # Referenced by channels.py CHANNELS[key]["oauth_token_env"]; multi-channel
 # upload routing that reads these lands in Phase 5. Kept here (not hard-coded
 # per-destination) so channels.py remains the single source of truth.
 YOUTUBE_AI_TOKEN = os.getenv("YOUTUBE_AI_TOKEN", "")
-YOUTUBE_AI_CHANNEL_ID = os.getenv("YOUTUBE_AI_CHANNEL_ID", "")
 YOUTUBE_DRAMA_TOKEN = os.getenv("YOUTUBE_DRAMA_TOKEN", "")
-YOUTUBE_DRAMA_CHANNEL_ID = os.getenv("YOUTUBE_DRAMA_CHANNEL_ID", "")
-TIKTOK_TOKEN = os.getenv("TIKTOK_TOKEN", "")
-TIKTOK_OPEN_ID = os.getenv("TIKTOK_OPEN_ID", "")
 
 # --- Distribution (Phase 5) ---
 # privacyStatus khi upload YouTube. Đặt "unlisted" khi chạy E2E test để video
@@ -346,8 +298,6 @@ BACKGROUND_MODE = os.getenv("BACKGROUND_MODE", "single")
 TTS_PROVIDER = os.getenv("TTS_PROVIDER", "nuitruc")
 # Edge TTS voice (P2) — used when TTS_PROVIDER=edge or as a fallback provider.
 EDGE_VOICE = os.getenv("EDGE_VOICE", "vi-VN-HoaiMyNeural")  # or vi-VN-NamMinhNeural
-# COMPOSER_ENGINE: "ffmpeg" (legacy/default) | "moviepy" (P2)
-COMPOSER_ENGINE = os.getenv("COMPOSER_ENGINE", "ffmpeg")
 # ENABLE_BGM: mix royalty-free background music under narration (P1)
 ENABLE_BGM = os.getenv("ENABLE_BGM", "0") == "1"
 # BURN_SUBTITLES: which video types get hard-burned subtitles.
@@ -461,7 +411,6 @@ _FLAG_CHOICES = {
     "SUBTITLE_TIMING_MODE": {"wordcount", "whisper"},
     "BACKGROUND_MODE": {"single", "multi"},
     "TTS_PROVIDER": {"nuitruc", "edge"},
-    "COMPOSER_ENGINE": {"ffmpeg", "moviepy"},
     "BURN_SUBTITLES": {"all", "short_only", "none"},
 }
 
@@ -509,7 +458,6 @@ def validate_flags(logger=None):
         "SUBTITLE_TIMING_MODE": SUBTITLE_TIMING_MODE,
         "BACKGROUND_MODE": BACKGROUND_MODE,
         "TTS_PROVIDER": TTS_PROVIDER,
-        "COMPOSER_ENGINE": COMPOSER_ENGINE,
         "BURN_SUBTITLES": BURN_SUBTITLES,
     }
     for name, value in current.items():
@@ -715,24 +663,6 @@ LEMMY_USER_AGENT = os.getenv(
 )
 LEMMY_TIMEOUT = int(os.getenv("LEMMY_TIMEOUT", "15"))
 LEMMY_MAX_RETRIES = int(os.getenv("LEMMY_MAX_RETRIES", "3"))
-# AskReddit-style (Q&A) communities: here the value is in the TOP COMMENTS
-# (answers), not the post body — like the "câu hỏi + tuyển câu trả lời" threads
-# that VN pages repost. For a community in this set, the collector fetches a
-# post's top comments and assembles "question + selected answers" into a story;
-# body-story communities (relationship_advice/aita) stay body-story mode.
-# Default is EMPTY (issue #90): asklemmy — the only Q&A board we had — proved to
-# be non-drama noise (see LEMMY_COMMUNITIES). The Q&A machinery stays in place;
-# to use it, add a genuinely dramatic Q&A community to LEMMY_COMMUNITIES (so it
-# gets fetched) AND list it here (so it's parsed in Q&A mode).
-LEMMY_QA_COMMUNITIES = [
-    c.strip() for c in os.getenv(
-        "LEMMY_QA_COMMUNITIES", ""
-    ).split(",") if c.strip()
-]
-LEMMY_QA_TOP_COMMENTS = int(os.getenv("LEMMY_QA_TOP_COMMENTS", "6"))       # answers per story
-LEMMY_QA_MIN_COMMENTS = int(os.getenv("LEMMY_QA_MIN_COMMENTS", "2"))       # min answers to keep
-LEMMY_QA_MIN_COMMENT_SCORE = int(os.getenv("LEMMY_QA_MIN_COMMENT_SCORE", "3"))
-LEMMY_QA_MIN_COMMENT_CHARS = int(os.getenv("LEMMY_QA_MIN_COMMENT_CHARS", "30"))
 
 # --- HuggingFace drama dataset import (issue #78 follow-up) ---
 # Seeds the stories table from a public AITA/relationship dataset via the HF
@@ -771,17 +701,6 @@ HF_COMMENT_MIN_CHARS = int(os.getenv("HF_COMMENT_MIN_CHARS", "40"))  # drop one-
 # concern, not this one). Set HF_DRAMA_DAILY_ENABLED=0 to turn it off (e.g. once
 # Reddit is re-enabled and carrying quality).
 HF_DRAMA_DAILY_ENABLED = os.getenv("HF_DRAMA_DAILY_ENABLED", "1") == "1"
-# How the daily import walks the dataset:
-#   "cursor" (default) — walk FORWARD through the big STATIC dump, a fresh window
-#       of unseen rows each day, tracked by a persisted per-dataset offset
-#       (storage/pipeline_state.py, migration 008). This is what makes daily HF
-#       reliable for a static dump: unlike "newest", it never re-imports the same
-#       rows. 270K rows / HF_DAILY_LIMIT per day = years of runway; it wraps back
-#       to the start when it reaches the end.
-#   "newest" — pull from the TAIL (offset = size - limit). ONLY useful for a
-#       dataset you've CONFIRMED is still appended to; against a static dump it
-#       re-polls the same stale tail and imports nothing (the old default's flaw).
-HF_DRAMA_DAILY_MODE = os.getenv("HF_DRAMA_DAILY_MODE", "cursor").strip().lower()
 # Rows to import per daily run. Kept modest to balance the funnel end-to-end:
 # import ~N -> scorer keeps the drama ones -> rewriter (Sonnet, the cost driver,
 # capped at ~10/day) -> render (~2 videos/day) + a slowly-growing approved
