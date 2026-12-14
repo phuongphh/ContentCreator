@@ -587,7 +587,6 @@ class TestRunDaily(RenderBase):
         # spam the daily summary — it's a soft condition covered by the backfill.
         import collectors.hf_drama_importer as hf
         with patch.object(main_drama.config, "HF_DRAMA_DAILY_ENABLED", True), \
-             patch.object(main_drama.config, "HF_DRAMA_DAILY_MODE", "cursor"), \
              patch("collectors.lemmy_drama_collector.collect_all_lemmy", return_value=0), \
              patch("collectors.hf_drama_importer.import_daily",
                    side_effect=hf.HFDatasetUnavailableError("viewer down")), \
@@ -686,13 +685,27 @@ class TestRunDaily(RenderBase):
     def test_hf_hard_error_is_surfaced_in_summary(self):
         import collectors.hf_drama_importer as hf
         with patch.object(main_drama.config, "HF_DRAMA_DAILY_ENABLED", True), \
-             patch.object(main_drama.config, "HF_DRAMA_DAILY_MODE", "cursor"), \
              patch("collectors.lemmy_drama_collector.collect_all_lemmy", return_value=0), \
              patch("collectors.hf_drama_importer.import_daily",
                    side_effect=hf.HFImportError("real bug")), \
              patch.object(main_drama, "_send_summary_safe"):
             summary = main_drama.run_daily(steps=["collect"])
         self.assertTrue(any("collect[hf]" in e for e in summary["errors"]))
+
+    def test_hf_daily_always_uses_cursor_mode(self):
+        # HF_DRAMA_DAILY_MODE is ignored: the daily step always uses import_daily.
+        with patch.object(main_drama.config, "HF_DRAMA_DAILY_ENABLED", True), \
+             patch.object(main_drama.config, "HF_DRAMA_DAILY_MODE", "newest", create=True), \
+             patch.object(main_drama.config, "DRAMA_SCORED_STOCK_MIN", 0), \
+             patch("collectors.lemmy_drama_collector.collect_all_lemmy", return_value=0), \
+             patch("collectors.gsheet_drama_importer.collect_all_gsheet", return_value=0), \
+             patch("collectors.hf_drama_importer.import_daily", return_value=2) as daily, \
+             patch("collectors.hf_drama_importer.import_dataset") as ds, \
+             patch.object(main_drama, "_send_summary_safe"):
+            summary = main_drama.run_daily(steps=["collect"])
+        daily.assert_called_once_with(limit=main_drama.config.HF_DAILY_LIMIT)
+        ds.assert_not_called()
+        self.assertEqual(summary["collected"], 2)
 
 
 if __name__ == "__main__":
