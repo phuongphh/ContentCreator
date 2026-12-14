@@ -19,18 +19,41 @@ Chi phí mục tiêu: ~$4/tháng
 
 ---
 
+## Đã gỡ trong đợt dọn cấu hình 12/2026 (đọc trước các phần bên dưới)
+
+Sáu PR #222, #224, #226, #228, #230, #233 đã gỡ hẳn các đường không còn dùng. Nhiều đoạn
+bên dưới là **lịch sử thiết kế** và còn nhắc tới chúng; khi đoạn cũ mâu thuẫn với mục này
+thì mục này đúng.
+
+- **TTS Núi Trúc v2**: không còn. Chỉ còn job API v1 (submit / status / result) và `edge`
+  làm dự phòng. Các biến `TTS_API_VERSION`, `TTS_V2_*` không còn được đọc. Tốc độ đọc mặc
+  định là **1.0 cho cả hai kênh** (`TTS_VOICE_SPEED_AI` / `TTS_VOICE_SPEED_DRAMA` để trống = 1.0).
+- **Reddit gọi trực tiếp**: không còn, ở cả hai kênh. Đã xoá `reddit_client.py`,
+  `reddit_collector.py`, `reddit_drama_collector.py`, job launchd `com.ai5phut.reddit-drama`
+  (`launchd/install.sh` tự gỡ job cũ còn nằm trên máy) và toàn bộ biến `REDDIT_*`.
+  Bài Reddit cho kênh Drama đến qua Arctic Shift, HuggingFace và Google Sheet.
+- **Twitter và Product Hunt** (kênh AI): không còn. Kênh AI chỉ thu thập RSS.
+  `CollectorAuthError` (`collectors/errors.py`) cũng đã xoá vì không còn nơi dùng.
+- **Đăng TikTok qua API** (`publisher/tiktok_uploader.py`): không còn. TikTok chỉ đi đường
+  gửi Telegram cho Bé MC đăng tay; kênh `tiktok_main` vẫn còn nhưng không khai báo biến token.
+- **Lemmy chế độ hỏi đáp** (`LEMMY_QA_*`): không còn. Collector Lemmy chỉ lấy bài có thân truyện.
+- **Bộ dựng MoviePy** (`video/composer_moviepy.py`, `COMPOSER_ENGINE`): không còn. Chỉ còn ffmpeg.
+- **HF chế độ `newest` ở bước thu thập hằng ngày** (`HF_DRAMA_DAILY_MODE`): không còn. Bước
+  hằng ngày luôn dùng con trỏ tiến (`import_daily`). Cờ `--newest` của công cụ dòng lệnh vẫn còn.
+- **`.env.example`** chỉ còn ba phần: bí mật, theo máy, lựa chọn vận hành hay đổi. Thông số kỹ
+  thuật (thời gian chờ, số lần thử lại, giới hạn, địa chỉ API) không liệt kê ở đó nhưng vẫn ghi
+  đè được bằng biến môi trường. `tests/test_env_example.py` giữ cấu trúc này.
+
+---
+
 ## Kiến trúc thư mục
 
 ```
 content-pipeline/
 ├── collectors/
 │   ├── rss_collector.py         # Thu thập RSS feeds (The Rundown, Ben's Bites, VnExpress)
-│   ├── twitter_collector.py     # Twitter API v2
-│   ├── errors.py                # CollectorAuthError — credential nguồn bị từ chối (#117)
-│   ├── reddit_client.py         # Shared Reddit HTTP (OAuth app-only + fallback) — issue #78
-│   ├── reddit_collector.py      # Reddit JSON API (r/ChatGPT, r/artificial) — track AI
-│   ├── reddit_drama_collector.py # Reddit JSON listing (AITA, ProRevenge, ...) — track Drama (Phase 2, #78)
-│   ├── lemmy_drama_collector.py # Lemmy public API (open Reddit-alt) — track Drama (#78 follow-up)
+│   ├── arctic_drama_collector.py # Arctic Shift API (bài Reddit lưu trữ, có điểm upvote) — track Drama
+│   ├── lemmy_drama_collector.py # Lemmy public API (open Reddit-alt), chỉ chế độ thân truyện — track Drama
 │   ├── hf_drama_importer.py     # Bulk import HuggingFace AITA dataset → stories (#78 follow-up)
 │   └── gsheet_drama_importer.py # Google Sheets bridge: Make.com RSS / dán tay → stories (track Drama)
 ├── analytics/
@@ -52,6 +75,7 @@ content-pipeline/
 │   ├── ab_harness.py           # A/B test prompt version (deterministic theo story_id, Phase 3)
 │   ├── drama_scorer.py         # Rubric 6 tiêu chí bằng Haiku — track Drama (Phase 3)
 │   ├── drama_rewriter.py       # Việt hoá story bằng Sonnet + validate_rewrite() — track Drama (Phase 3)
+│   ├── drama_writer_v3.py      # Writer drama v3 (5 nhịp + critic), bật bằng DRAMA_V3_ENABLED
 │   └── drama_compiler.py       # Gom 3-5 story cùng theme thành video long-form (Phase 3)
 ├── prompts/
 │   └── drama/                  # scorer.v1.txt, rewriter.v1.txt, theme_detect.v1.txt, longform.v1.txt
@@ -75,7 +99,6 @@ content-pipeline/
 │   └── analytics_bot.py        # Command /import_tiktok_csv + handler nạp CSV (Phase 6)
 ├── publisher/
 │   ├── youtube_uploader.py     # Upload YouTube; upload_to_youtube(video_id, channel_key) multi-channel (Phase 5)
-│   ├── tiktok_uploader.py      # TikTok Content Posting API
 │   ├── tiktok_manual.py        # Export queue_tiktok/YYYY-MM-DD/ cho upload tay (Phase 5)
 │   ├── token_health.py         # Giám sát OAuth token MỌI kênh YouTube + alert Telegram (#94)
 │   └── scheduler.py            # Lịch NGÀY nào tạo video loại gì (short T2-T7, long CN)
@@ -86,6 +109,7 @@ content-pipeline/
 │   └── health.py               # GET /health — trạng thái module (Phase 5)
 ├── channels.py                 # Channel registry — nguồn sự thật cho mọi destination
 ├── config.py                   # API keys, keywords, thresholds
+├── config_drama.py             # Cấu hình riêng của writer drama v3 (DRAMA_V3_*)
 ├── main.py                     # Orchestrator track AI — chạy toàn bộ pipeline
 ├── main_drama.py               # Orchestrator track Drama end-to-end (Phase 5)
 ├── requirements.txt
@@ -121,6 +145,10 @@ Từ Phase 1, pipeline hỗ trợ nhiều kênh/nhiều track thay vì 1 kênh A
 
 Xem `docs/current/phase-2-detailed.md`. Xây tầng thu thập nguồn cho track
 Drama — chưa có logic chấm điểm/rewrite (Phase 3).
+
+> **Hiện trạng 12/2026:** các mục `reddit_client.py`, `reddit_drama_collector.py` và chế độ
+> Q&A của Lemmy bên dưới là lịch sử, mã đã gỡ. Nguồn đang chạy: HuggingFace (con trỏ tiến),
+> Arctic Shift, Lemmy thân truyện, Google Sheet, seed tay.
 
 - **`collectors/reddit_client.py`** — single source of truth cho MỌI truy cập
   Reddit (issue #78), cả track AI lẫn Drama đều đi qua đây. **Root cause #78:**
@@ -466,8 +494,7 @@ gọi TTS, gọi `compose_drama_video`) — để dành cho bước wiring sau.
   khác); `speed` là hệ số chung nên GIỮ qua fallback. Hàm
   `tts_client.synthesize_for_track(text, track, output_path)` tra
   `config.tts_profile_for_track(track)` — single source of truth:
-  **ai → `voice1`, drama → `preset_my_duyen`**; tốc độ mặc định THEO VERSION API
-  (**v1 mặc định: 1.5 / 1.0**; v2: 0.8 cả 2 track — engine v2 đọc khác v1), tất cả
+  **ai → `voice1`, drama → `preset_my_duyen`**; tốc độ mặc định **1.0 cho cả 2 track**, tất cả
   env-overridable (`TTS_VOICE_ID_AI`/`TTS_VOICE_SPEED_AI`/`TTS_VOICE_ID_DRAMA`/
   `TTS_VOICE_SPEED_DRAMA`). Voice id rỗng → voice mặc định của provider. Provider
   mặc định là nuitruc API (`TTS_PROVIDER=nuitruc`). Track AI (`main.py`) cũng
@@ -771,9 +798,8 @@ cũ/`needs_review` — không còn chặn video mới, xem `review_bot.py` bên 
   `videos.story_id/thumbnail_path/review_note`) và 009
   (`scheduled_posts.attempts` — đếm lượt retry khi token chết, issue #109) —
   chạy `python -m storage.migrate up` sau khi pull.
-- TikTok Content Posting API uploader (`publisher/tiktok_uploader.py`) có từ
-  trước, giữ nguyên — phần "3-step upload" của doc đã được cover; approval
-  app TikTok là task external (2-4 tuần), pipeline không block nhờ queue tay.
+- Uploader qua TikTok Content Posting API đã gỡ (12/2026); TikTok chỉ còn đường
+  gửi Telegram để đăng tay.
 - **`publisher/token_health.py` — giám sát OAuth token YouTube (issue #94).**
   Root cause #94: token kênh `drama_youtube` hết hạn + refresh_token bị Google
   thu hồi (`invalid_grant`) từ 10/07 mà **6 ngày không ai biết** → video 117 kẹt
@@ -980,19 +1006,10 @@ Xem `launchd/README.md`. Mọi service chạy nền là launchd LaunchAgent
 - `https://bensbites.beehiiv.com/feed` — Ben's Bites newsletter
 - `https://vnexpress.net/rss/khoa-hoc-cong-nghe.rss` — VnExpress Công nghệ
 
-> Reddit r/ChatGPT + r/artificial **không** lấy qua RSS nữa (issue #78): các
-> endpoint `www.reddit.com/*.rss` bị chặn 403/429 cho client không xác thực và
-> trùng lặp với `collectors/reddit_collector.py`. Track AI lấy 2 subreddit này
-> qua JSON API đã xác thực (`reddit_client`) — xem Drama Source Layer (Phase 2).
-
-### Twitter/X (Twitter API v2)
-Theo dõi tweets từ các account: `OpenAI`, `AnthropicAI`, `GoogleDeepMind`, `sama`, `levelsio`
-
-### Product Hunt
-- API endpoint: `https://api.producthunt.com/v2/api/graphql`
-- Lấy top posts hàng ngày có tag `artificial-intelligence`
+> Kênh AI chỉ còn nguồn RSS. Reddit, Twitter và Product Hunt đã gỡ (12/2026).
 
 ---
+
 
 ## Bộ lọc Rule-based (rule_filter.py)
 
@@ -1135,14 +1152,9 @@ diễn, không lớp nào phụ thuộc lớp khác):
   `python -m processors.ai_analyzer --status` (in thống kê pool),
   `--sweep` (chỉ dọn bài rỗng).
 
-**Credential nguồn chết im lặng (cùng issue).** Log cùng ngày có "Twitter API
-error: HTTP Error 401" và "Product Hunt API error: HTTP Error 401" mỗi sáng:
-nguồn chết hẳn nhưng collector trả 0 y như một ngày không có tin. Nay 401/403 →
-`collectors/errors.CollectorAuthError` (message nói rõ env var nào + cấp lại ở
-đâu, KHÔNG chứa giá trị token) nổi lên `main.run_pipeline` → vào pipeline
-summary Telegram. Lỗi TẠM THỜI (429/5xx/mạng) vẫn im lặng trả 0 như cũ — cùng
-nguyên tắc phân loại của `token_health`/`asset_key_health`. Token chết còn làm
-**fail fast**: dừng ngay thay vì nã 2 request × 5 account rồi báo lỗi y hệt.
+**Credential nguồn chết im lặng (cùng issue): đã gỡ.** Cơ chế `CollectorAuthError`
+từng báo token Twitter / Product Hunt bị từ chối. Hai nguồn này đã gỡ (12/2026) nên lớp
+lỗi cũng đã xoá; kênh AI chỉ còn RSS, không cần credential.
 
 ---
 
@@ -1207,9 +1219,9 @@ Gửi báo cáo mỗi sáng lúc 7:30 sau khi pipeline chạy xong (cronjob 7:00
 ANTHROPIC_API_KEY=sk-ant-...
 TELEGRAM_BOT_TOKEN=...
 TELEGRAM_CHAT_ID=...
-TWITTER_BEARER_TOKEN=...
-PRODUCTHUNT_API_TOKEN=...
 ```
+
+Danh sách đầy đủ theo ba phần nằm ở `content-pipeline/.env.example`.
 
 **Cấu hình ngưỡng trong config.py:**
 ```python
@@ -1228,10 +1240,6 @@ MIN_ARTICLE_CONTENT_CHARS = 30   # Dưới mức này = bài chỉ có tiêu đ�
 ```bash
 # Chạy pipeline lúc 7:00 sáng mỗi ngày
 0 7 * * * cd /path/to/content-pipeline && python main.py >> logs/pipeline.log 2>&1
-
-# Thu thập Twitter thêm buổi trưa và tối
-0 12 * * * cd /path/to/content-pipeline && python collectors/twitter_collector.py
-0 20 * * * cd /path/to/content-pipeline && python collectors/twitter_collector.py
 ```
 
 ---
@@ -1246,8 +1254,6 @@ MIN_ARTICLE_CONTENT_CHARS = 30   # Dưới mức này = bài chỉ có tiêu đ�
 6. `processors/ai_analyzer.py` — tích hợp Sonnet để phân tích sâu
 7. `notifier/telegram_bot.py` — gửi báo cáo
 8. `main.py` — kết nối tất cả thành pipeline hoàn chỉnh
-9. `collectors/twitter_collector.py` — thêm sau khi pipeline cơ bản chạy được
-10. `collectors/reddit_collector.py` — tương tự Twitter
 
 ---
 
@@ -1263,22 +1269,16 @@ Các flag bật/tắt nâng cấp video, mặc định = hành vi cũ (xem
 | `BG_VARIETY_TOPK` | `3` | Chọn ngẫu nhiên trong N clip khớp thời lượng nhất (chống nhàm). `1` = chọn cố định như cũ |
 | `BG_RECENT_WINDOW` | `8` | Số clip nền vừa dùng cần tránh lặp lại giữa các video |
 | `TTS_PROVIDER` | `nuitruc` | `nuitruc` (cũ) \| `edge` (P2) |
-| `TTS_API_VERSION` | `v1` | `v1` (job API 3 bước submit/status/result, mặc định) \| `v2` (endpoint `tts2.nuitruc.ai`, đồng bộ, cần token). Giá trị lạ → v1 |
-| `TTS_API_URL` | `https://tts.nuitruc.ai/api/tts` | Base URL của job API v1 (HTTPS); `/submit`, `/status/<id>`, `/result/<id>` suy ra từ đây |
-| `TTS_V2_API_URL` | `https://tts2.nuitruc.ai/v1/audio/speech` | Endpoint v2 (biến RIÊNG, không dùng chung `TTS_API_URL` của v1) |
-| `TTS_V2_MODEL` | `nuitruc-tts-v2` | Tên model gửi trong field `model` của v2 |
-| `TTS_V2_CFG_VALUE` / `TTS_V2_INFERENCE_TIMESTEPS` | `2.0` / `10` | Tham số engine v2 |
-| `TTS_V2_TIMEOUT` | `300` | Socket timeout cho request v2 (sinh audio ĐỒNG BỘ trong 1 request nên rộng hơn `TTS_TIMEOUT`) |
-| `COMPOSER_ENGINE` | `ffmpeg` | `ffmpeg` (default) \| `moviepy` (P2) |
+| `TTS_API_URL` | `https://tts.nuitruc.ai/api/tts` | Base URL của job API (HTTPS); `/submit`, `/status/<id>`, `/result/<id>` suy ra từ đây |
 | `ENABLE_BGM` | `0` | `1` để trộn nhạc nền (P1) |
 | `BURN_SUBTITLES` | `all` | `all` \| `short_only` (chỉ nung sub cho short, long upload caption track) \| `none` |
-| `TTS_TIMEOUT` | `120` | (v1) Socket timeout khi tải `/result` (giây). Timeout = **fail fast**, không retry (issue #58) |
+| `TTS_TIMEOUT` | `120` | Socket timeout khi tải `/result` (giây). Timeout = **fail fast**, không retry (issue #58) |
 | `TTS_MAX_RETRIES` | `3` | Số retry cho lỗi HTTP transient nhanh (429/5xx). **Không** áp dụng cho timeout |
 | `TTS_RETRY_DELAY` | `5` | Backoff ban đầu giữa các retry (giây), exponential |
-| `TTS_REQUEST_TIMEOUT` | `30` | (v1) Socket timeout cho `/submit` và mỗi lần poll `/status` (giây) |
-| `TTS_POLL_INTERVAL` | `12` | (v1) Khoảng cách giữa các lần poll `/status` (giây) |
-| `TTS_POLL_TIMEOUT` | `600` | (v1) Tổng thời gian chờ tối đa 1 job; quá hạn → fallback provider |
-| `TTS_POLL_MAX_FAILURES` | `3` | (v1) Số lần poll `/status` lỗi liên tiếp trước khi fallback (fail fast) |
+| `TTS_REQUEST_TIMEOUT` | `30` | Socket timeout cho `/submit` và mỗi lần poll `/status` (giây) |
+| `TTS_POLL_INTERVAL` | `12` | Khoảng cách giữa các lần poll `/status` (giây) |
+| `TTS_POLL_TIMEOUT` | `600` | Tổng thời gian chờ tối đa 1 job; quá hạn → fallback provider |
+| `TTS_POLL_MAX_FAILURES` | `3` | Số lần poll `/status` lỗi liên tiếp trước khi fallback (fail fast) |
 | `TTS_ALLOW_INSECURE_SSL` | `0` | **Security:** chỉ bật cho endpoint TLS tự ký tin cậy; mặc định verify cert |
 | `VIDEO_CRF_LONG` / `VIDEO_CRF_SHORT` | `23` / `26` | CRF final encode theo loại video (issue #103). Short dùng CRF cao hơn — xem trên điện thoại + platform re-encode lại |
 | `VIDEO_MAXRATE_KBPS_LONG` / `VIDEO_MAXRATE_KBPS_SHORT` | `4000` / `3000` | Trần bitrate final encode (kbps, bufsize = 2×); `0` = không cap (issue #103) |
@@ -1291,8 +1291,7 @@ này), nhưng CRF là "chất lượng cố định, bitrate thả nổi" nên A
 b-roll chuyển động mạnh phình ~7.8Mbps/50MB trong khi drama nền tĩnh chỉ
 ~355kbps — cùng setting, khác nội dung. Fix: giữ CRF (quality-driven) nhưng
 THÊM trần `-maxrate`/`-bufsize` per video type + CRF 26 cho short, qua
-`config.encode_settings(video_type)` (single source of truth, cả engine ffmpeg
-lẫn moviepy dùng chung). Chỉ áp cho FINAL encode — intermediate (scene segment,
+`config.encode_settings(video_type)` (single source of truth). Chỉ áp cho FINAL encode — intermediate (scene segment,
 multi-bg pre-pass) giữ CRF 23 vì sẽ được encode lại. Đo thật: nền chuyển động
 mạnh 10s từ 23.4Mbps/29MB → 3.2Mbps/4.2MB (~7×), nền tĩnh không đổi (cap chỉ
 chặn đỉnh). `-b:v 500k` như issue gợi ý bị TỪ CHỐI — bitrate ép cứng 500k làm
@@ -1308,37 +1307,7 @@ client fail nhanh (không retry timeout) để fallback chain trong `video.tts.f
 chuyển sang `edge` ngay — pipeline vẫn ra video thay vì block ~20 phút rồi hỏng.
 Vì vậy `edge-tts` được cài mặc định (xem `requirements.txt`) làm provider dự phòng.
 
-**Núi Trúc TTS v2 (tuỳ chọn, `TTS_API_VERSION=v2`):** endpoint v2
-`https://tts2.nuitruc.ai/v1/audio/speech` — kiểu OpenAI, **đồng bộ**: một
-`POST` kèm `Authorization: Bearer <TTS_API_KEY>` (dạng `nt_sec_...`, **bắt
-buộc** ở v2) với body `{"model","input","voice","cfg_value",
-"inference_timesteps","speed"}` và response **chính là bytes audio** — không
-còn `job_id`/poll/download. Field đổi tên so với v1: `input` (không phải
-`text`) và `voice` (không phải `voice_id`); `speed` giữ nguyên ý nghĩa hệ số
-nên per-track speed vẫn chảy xuống như cũ (mặc định 0.8 ở v2). v2 dùng biến URL
-**riêng** `TTS_V2_API_URL` chứ không tái dùng `TTS_API_URL` — `.env` đang chạy
-trỏ `TTS_API_URL` vào host v1, dùng chung thì bật v2 sẽ POST nhầm endpoint
-cũ và hỏng im lặng. Chuyển version = đổi đúng một biến `TTS_API_VERSION` (cả hai
-flow cùng nằm trong code, không cần sửa gì) — nên `.env.example` **để trống**
-`TTS_VOICE_SPEED_AI`/`_DRAMA`: điền số vào đó sẽ đè mặc định-theo-version và
-chuyển một-biến hết đúng tốc độ. **Đổi mặc định v2 → v1 (yêu cầu chủ kênh
-10/2026):** v1 là mặc định; `_use_v2()` giờ chỉ bật v2 khi giá trị ĐÚNG là
-`"v2"` (trước đây đảo ngược: chỉ `"v1"` mới ra job API), và mặc định tốc độ
-dùng cùng predicate (`TTS_API_VERSION == "v2"`), để một giá trị gõ sai (`v3`)
-không rơi vào cảnh gọi v1 mà đọc bằng nhịp của v2 — cũng không bị đẩy sang v2
-vốn bắt buộc bearer token. Hai lớp chống "audio rác" của v2: thiếu `TTS_API_KEY` → báo lỗi NGAY, không
-gửi request để ăn 401; response là JSON/text (một số gateway trả lỗi kèm HTTP
-200) → KHÔNG ghi ra file .mp3, vì ffmpeg chỉ phát hiện ở tận bước dựng video.
-Lỗi 4xx nay log kèm **body thật của server** (`_error_detail`) để "voice id sai"
-không còn hiện ra là `HTTP Error 400: Bad Request` trống rỗng; body đi qua
-`_redact()` (che `TTS_API_KEY` + mọi cụm `Bearer <...>`, cùng tinh thần
-`telegram_bot._redact` của #119) vì endpoint là **cấu hình được** và gateway có
-thể dội lại request header trong body lỗi — không thể coi "body từ server thì
-chắc chắn sạch". Kiểm tra tay sau khi đổi token/voice:
-`python -m video.tts_client --say "Xin chào" --track drama` (gọi thẳng provider
-nuitruc, KHÔNG qua factory, nên lỗi không bị che bởi fallback sang `edge`).
-
-**TTS async job — v1 (MẶC ĐỊNH, `TTS_API_VERSION=v1`, script dài):** nuitruc dùng API bất đồng bộ thay cho `/api/tts`
+**TTS async job (đường duy nhất của nuitruc, script dài):** nuitruc dùng API bất đồng bộ thay cho `/api/tts`
 đồng bộ (vốn timeout với script dài), 3 bước để không giữ kết nối lâu, base
 `https://tts.nuitruc.ai/api/tts` (HTTPS; không cần token — `TTS_API_KEY` nếu có
 thì vẫn được gửi kèm dạng Bearer): `POST {base}/submit`
@@ -1396,7 +1365,7 @@ mà vẫn dùng nguồn Pexels miễn phí:
    việc mọi short ~60s đều ra cùng một nền do duration-match tất định.
 3. **Crop-to-fill cho short:** video **short** (dọc) scale-up + center-crop cho
    đầy khung (`_scale_filter(fill=True)`) thay vì letterbox viền đen; video **long**
-   giữ pad như cũ. (Engine MoviePy P2 chưa đồng bộ crop này — dùng `.resized()`.)
+   giữ pad như cũ.
 
 ---
 

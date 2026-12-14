@@ -72,8 +72,10 @@ Module khác: tìm `tests/test_<tên module>.py`.
 
 ## Ngoài phạm vi của agent
 
-- Không sửa `CLAUDE.md`, `AGENTS.md`, `README.md` ở gốc, `.github/**`, `ops/**`,
-  `content-pipeline/launchd/**`, `.env*`. Module mới cần ghi vào tài liệu thì liệt kê trong phần tóm tắt của PR.
+- Không sửa `CLAUDE.md`, `AGENTS.md`, `README.md` ở gốc, `.github/**`, `ops/**`, và mọi
+  file `.env` thật. Module mới cần ghi vào tài liệu thì liệt kê trong phần tóm tắt của PR.
+- `content-pipeline/launchd/**` và `content-pipeline/.env.example` (file mẫu, không chứa bí mật)
+  chỉ sửa khi story yêu cầu rõ việc đó.
 - Không đổi lịch đăng (`CADENCE`), không đổi kênh trong `channels.py`, trừ khi story yêu cầu.
 
 ## Khi việc quá lớn

@@ -15,8 +15,8 @@ Telegram khi token chết. Sinh ra để bịt 3 root cause của issue #94:
 3. Cron check cũ timeout 30s rồi bị kill 13 lần liên tiếp. Nguyên nhân:
    `creds.refresh(Request())` của google-auth KHÔNG đặt socket timeout, nên nếu
    token endpoint chậm/treo thì request treo vô hạn. Ở đây ta probe refresh_token
-   trực tiếp bằng stdlib urllib với socket timeout có giới hạn (fail-fast) —
-   giống cách reddit_client.py chỉ dùng stdlib + phân biệt lỗi cứng/tạm thời.
+   trực tiếp bằng stdlib urllib với socket timeout có giới hạn (fail-fast),
+   và phân biệt lỗi cứng với lỗi tạm thời.
 
 Thiết kế:
 - Chỉ **probe** (thử mint access token mới từ refresh_token), KHÔNG ghi đè file

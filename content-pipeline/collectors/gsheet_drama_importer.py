@@ -159,7 +159,7 @@ def _row_source_id(url: str, title: str, content: str) -> str:
 def collect_all_gsheet() -> int:
     """Nạp story mới từ Google Sheet đã cấu hình. Trả về số story insert.
 
-    - GSHEET_DRAMA_URL rỗng → nguồn tắt, trả 0 (như REDDIT_ENABLED=0).
+    - GSHEET_DRAMA_URL rỗng → nguồn tắt, trả 0.
     - Quét TOÀN BỘ hàng để dedupe, nhưng chỉ insert tối đa GSHEET_IMPORT_LIMIT
       story mới mỗi lần chạy — một cú dán 300 dòng không nã hết ngân sách Haiku
       của ngày; phần còn lại tự vào ở các lần chạy sau.
