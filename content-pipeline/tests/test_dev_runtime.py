@@ -59,7 +59,6 @@ class DevRuntimeTests(unittest.TestCase):
             from unittest.mock import patch
             entries = {
                 'publisher.youtube_uploader': ['_get_authenticated_service', 'upload_video', 'upload_to_youtube', 'upload_caption'],
-                'publisher.tiktok_uploader': ['upload_video'],
                 'publisher.tiktok_manual': ['export_for_manual_upload'],
                 'scheduler.post_scheduler': ['run_tick'],
                 'main': ['publish_video'],
