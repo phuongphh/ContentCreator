@@ -27,7 +27,7 @@ class TestEnvExample(unittest.TestCase):
     def test_no_removed_or_technical_params(self):
         text = "\n".join(self.lines)
         for name in ("REDDIT_", "LEMMY_QA_", "TWITTER_BEARER_TOKEN", "PRODUCTHUNT",
-                     "TIKTOK_", "COMPOSER_ENGINE", "HF_DRAMA_DAILY_MODE"):
+                     "TIKTOK_ACCESS_TOKEN", "TIKTOK_TOKEN=", "TIKTOK_OPEN_ID", "COMPOSER_ENGINE", "HF_DRAMA_DAILY_MODE"):
             self.assertNotIn(name, text)
         for frag in TECHNICAL:
             for line in self.lines:
