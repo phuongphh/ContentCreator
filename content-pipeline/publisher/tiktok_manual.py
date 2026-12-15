@@ -4,10 +4,8 @@ from __future__ import annotations
 TikTok Manual Export Queue (Phase 5 EPIC #5.3 — giai đoạn 1).
 
 Copy video + file .txt chứa caption/hashtag vào `queue_tiktok/YYYY-MM-DD/`
-để Phuong mở thư mục mỗi sáng, upload tay 5-10 phút — không phụ thuộc
-TikTok Content Posting API (approval mất 2-4 tuần). Khi API sẵn sàng
-(TIKTOK_ACCESS_TOKEN có giá trị), scheduler sẽ dùng
-publisher/tiktok_uploader.py thay vì queue này.
+để Phuong mở thư mục mỗi sáng, upload tay 5-10 phút. TikTok chỉ đi đường
+tay: đường đăng qua TikTok Content Posting API đã gỡ (12/2026).
 
 Idempotent: export lại cùng video chỉ ghi đè đúng file của nó (tên file có
 video id), không tạo bản sao mới.
