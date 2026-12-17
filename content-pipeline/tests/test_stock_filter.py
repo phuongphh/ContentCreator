@@ -40,6 +40,75 @@ class Base(unittest.TestCase):
         return i
 
 
+def _add_video(story_id, status):
+    conn = db.get_connection()
+    conn.execute("INSERT INTO videos (video_type, script_text, status, story_id) "
+                 "VALUES ('drama', 's', ?, ?)", (status, story_id))
+    conn.commit()
+    conn.close()
+
+
+class TestParkBulk(Base):
+    def _seed(self, n=500, with_video=5):
+        ids = []
+        for i in range(n):
+            ids.append(self._add(f"bulk_{i}", status="approved",
+                                 score=50 if i % 2 else 5000,
+                                 raw="long body text " * 2000 + str(i)))
+        vids = ids[:with_video]
+        for v in vids:
+            _add_video(v, "draft")
+        _add_video(ids[with_video], "failed")
+        return ids, vids
+
+    def test_bulk_apply_matches_dry_run(self):
+        import shutil
+        import time
+        ids, vids = self._seed()
+        copy = os.path.join(self.tmp, "copy.db")
+        shutil.copy(db.config.DB_PATH, copy)
+        dry = sf.park(apply=False)
+        calls = []
+        orig = sf._stories_with_live_videos
+
+        def spy():
+            calls.append(db.get_connection().execute(
+                "SELECT COUNT(*) FROM stories WHERE status IN ('parked')").fetchone()[0])
+            return orig()
+        t0 = time.time()
+        with patch.object(sf, "_stories_with_live_videos", side_effect=spy):
+            real = sf.park(apply=True)
+        self.assertLess(time.time() - t0, 10)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0], 0)  # đọc trước khi ghi
+        for k in ("parked", "reset", "skipped_video"):
+            self.assertEqual(sorted(dry[k]), sorted(real[k]))
+        self.assertEqual(sorted(real["skipped_video"]), sorted(vids))
+        for v in vids:
+            self.assertEqual(stories.get_story(v)["status"], "approved")
+        # DB không còn khoá: ghi được ngay
+        conn = db.get_connection()
+        conn.execute("BEGIN IMMEDIATE")
+        conn.rollback()
+        conn.close()
+
+    def test_video_read_error_aborts(self):
+        ids, _ = self._seed(n=20, with_video=2)
+        with patch.object(sf, "get_connection", side_effect=[__import__("sqlite3").OperationalError("locked")]):
+            with self.assertRaises(sf.VideoReadError):
+                sf._stories_with_live_videos()
+        with patch.object(sf, "_stories_with_live_videos",
+                          side_effect=sf.VideoReadError("boom")):
+            with self.assertRaises(sf.VideoReadError):
+                sf.park(apply=True)
+            with patch.object(sys, "argv", ["stock_filter", "park", "--apply"]):
+                with self.assertRaises(SystemExit) as cm:
+                    sf._main()
+            self.assertEqual(cm.exception.code, 1)
+        for i in ids:
+            self.assertEqual(stories.get_story(i)["status"], "approved")
+
+
 class TestBackfill(Base):
     def _csv(self):
         path = os.path.join(self.tmp, "a.csv")
@@ -79,11 +148,10 @@ class TestPark(Base):
         vn = self._add("r_vn", source="vn_original")
         prod = self._add("r_prod", status="produced", score=10)
         vid = self._add("r_vid", status="approved", score=9000)
-        with patch.object(sf, "get_videos_by_story",
-                          side_effect=lambda sid: [{"status": "draft"}] if sid == vid else []):
-            sf.park(apply=False)
-            self.assertEqual(stories.get_story(low)["status"], "approved")
-            sf.park(apply=True)
+        _add_video(vid, "draft")
+        sf.park(apply=False)
+        self.assertEqual(stories.get_story(low)["status"], "approved")
+        sf.park(apply=True)
         g = stories.get_story
         self.assertEqual(g(low)["status"], "parked")
         self.assertEqual(g(low)["rubric_score"], 5)
