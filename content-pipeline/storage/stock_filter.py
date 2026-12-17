@@ -17,7 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import config
-from storage.database import get_connection, get_videos_by_story
+from storage.database import get_connection
 from storage.stories import effective_source_score
 
 logger = logging.getLogger(__name__)
@@ -115,45 +115,75 @@ def backfill(csv_path: str, apply: bool = False) -> dict:
     return report
 
 
+class VideoReadError(RuntimeError):
+    """Không đọc được thông tin video: công cụ phải dừng, không coi là 'không có video'."""
+
+
+def _stories_with_live_videos() -> set:
+    """Đọc MỘT lần: id các story có video còn hiệu lực (status không phải failed/rejected).
+
+    Lỗi (DB khoá, thiếu bảng/cột...) được raise thành VideoReadError.
+    """
+    try:
+        conn = get_connection()
+        try:
+            rows = conn.execute(
+                "SELECT DISTINCT story_id FROM videos WHERE story_id IS NOT NULL "
+                "AND (status IS NULL OR status NOT IN ('failed', 'rejected'))"
+            ).fetchall()
+            return {r["story_id"] for r in rows}
+        finally:
+            conn.close()
+    except Exception as e:
+        raise VideoReadError(f"Không đọc được thông tin video: {e}") from e
+
+
 def park(apply: bool = False) -> dict:
     before = group_counts()
     report = {"parked": [], "reset": [], "skipped_video": []}
+    # 1) Đọc hết trước khi ghi: video còn hiệu lực + danh sách story.
+    live = _stories_with_live_videos()
     conn = get_connection()
     try:
         ph = ",".join("?" for _ in _PARKABLE)
         rows = conn.execute(
             f"SELECT id, source, source_score, metadata FROM stories "
             f"WHERE track = 'drama' AND status IN ({ph})", _PARKABLE).fetchall()
+        updates = []
         for row in rows:
             if row["source"] in config.DRAMA_SCORE_EXEMPT_SOURCES:
                 continue
-            videos = get_videos_by_story(row["id"])
-            if any((v.get("status") not in ("failed", "rejected")) for v in videos):
+            if row["id"] in live:
                 report["skipped_video"].append(row["id"])
                 continue
             sc = effective_source_score(dict(row))
             if sc is None or sc < config.DRAMA_MIN_SOURCE_SCORE:
                 report["parked"].append(row["id"])
-                if apply:
-                    conn.execute("UPDATE stories SET status = 'parked' WHERE id = ?", (row["id"],))
+                updates.append(("UPDATE stories SET status = 'parked' WHERE id = ?", (row["id"],)))
             else:
                 report["reset"].append(row["id"])
-                if apply:
-                    meta = {}
-                    if row["metadata"]:
-                        try:
-                            meta = json.loads(row["metadata"]) or {}
-                        except (ValueError, TypeError):
-                            meta = {}
-                    if not isinstance(meta, dict):
+                meta = {}
+                if row["metadata"]:
+                    try:
+                        meta = json.loads(row["metadata"]) or {}
+                    except (ValueError, TypeError):
                         meta = {}
-                    meta.pop("drama_youtube_narrative", None)
-                    conn.execute(
-                        "UPDATE stories SET status = 'pending', rubric_score = NULL, "
-                        "rewritten_content = NULL, metadata = ? WHERE id = ?",
-                        (json.dumps(meta, ensure_ascii=False) if meta else None, row["id"]))
-        if apply:
-            conn.commit()
+                if not isinstance(meta, dict):
+                    meta = {}
+                meta.pop("drama_youtube_narrative", None)
+                updates.append((
+                    "UPDATE stories SET status = 'pending', rubric_score = NULL, "
+                    "rewritten_content = NULL, metadata = ? WHERE id = ?",
+                    (json.dumps(meta, ensure_ascii=False) if meta else None, row["id"])))
+        # 2) Một giao dịch ghi ngắn, chỉ chứa UPDATE.
+        if apply and updates:
+            try:
+                for sql, args in updates:
+                    conn.execute(sql, args)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
     finally:
         conn.close()
     _print_counts("Trước", before)
@@ -175,7 +205,11 @@ def _main() -> None:
     if args.command == "backfill":
         backfill(args.csv, apply=args.apply)
     else:
-        park(apply=args.apply)
+        try:
+            park(apply=args.apply)
+        except VideoReadError as e:
+            print(f"LỖI: {e}. Không ghi thay đổi nào.", file=sys.stderr)
+            sys.exit(1)
     if not args.apply:
         print("Chạy lại với --apply để ghi thay đổi.")
 
