@@ -208,8 +208,10 @@ def _normalize_dialogue(draft, fmt, beats, openings, q, question) -> dict:
         raise ValueError("; ".join(issues))
     if _question_in_dialogue(turns, question):
         raise _QuestionInDialogue("take-a-side question must not be written inside the dialogue")
-    turns[-1]["text"] = turns[-1]["text"].rstrip() + " " + question
-    script = "\n\n".join(t["text"] for t in turns)
+    # The closing question belongs to the narrator, not to a character: the turns stay
+    # character lines only, and main_drama.build_narration reads `question` in the
+    # narrator's voice after the last turn.
+    script = "\n\n".join([t["text"] for t in turns] + [question])
     words = len(script.split())
     if not V3_HARD_MIN_WORDS <= words <= V3_HARD_MAX_WORDS:
         raise ValueError("dialogue has %d words, outside %d-%d" % (
