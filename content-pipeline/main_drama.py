@@ -101,6 +101,31 @@ def _spoken_duplicate(part: str, whole: str) -> bool:
     return SequenceMatcher(None, p, prefix).ratio() >= 0.8
 
 
+def _closing_question(rewrite: dict, dialogue: list[dict]) -> str:
+    """Câu hỏi cuối của kịch bản v3 dạng hội thoại, để NGƯỜI DẪN CHUYỆN đọc.
+
+    Câu hỏi mời khán giả chọn phe không phải lời nhân vật. Kịch bản v3 viết trước
+    19/12/2026 lưu câu hỏi dính vào cuối lượt thoại cuối cùng (giọng nhân vật đọc
+    luôn câu hỏi): gỡ nó khỏi lượt đó (sửa `dialogue` tại chỗ). Trả về "" khi không
+    phải kịch bản v3 hoặc không có câu hỏi.
+    """
+    if not rewrite.get("v3"):
+        return ""
+    q = rewrite.get("question")
+    question = (q.get("text") if isinstance(q, dict) else "") or ""
+    # Same cleaning as the character lines (parse_dialogue), so the suffix match below
+    # works on a stored line and no markup reaches TTS or the subtitles.
+    from video.text_preprocessor import strip_nonspeech_artifacts
+    question = strip_nonspeech_artifacts(str(question).strip())
+    if not question:
+        return ""
+    last = dialogue[-1]
+    text = str(last.get("text", "")).rstrip()
+    if text.endswith(question) and text[:-len(question)].strip():
+        last["text"] = text[:-len(question)].rstrip()
+    return question
+
+
 def build_narration(rewrite: dict, dialogue: list[dict] | None = None) -> str:
     """Ghép text TTS từ output rewriter: hook + script + vn_reactions + vn_commentary.
 
@@ -124,13 +149,17 @@ def build_narration(rewrite: dict, dialogue: list[dict] | None = None) -> str:
     nhân vật: chúng được chèn thành lượt riêng speaker "N" ở đầu/cuối
     `dialogue` (sửa tại chỗ) để TTS đọc bằng giọng người dẫn chuyện
     (`TTS_VOICE_ID_DRAMA_NARRATOR`, issue #184) và phụ đề vẫn khớp từng lượt.
+    Câu hỏi cuối của kịch bản v3 cũng là lời người dẫn chuyện: nó mở đầu phần kết,
+    trước reactions/commentary/CTA (xem _closing_question).
 
     Mỗi phần được gỡ artifact phi-giọng-đọc (delimiter/markdown lọt từ LLM)
     TRƯỚC khi ghép: narration này vừa là input TTS vừa được lưu làm
     script_text cho phụ đề — sanitize ở đây giữ audio và phụ đề khớp nhau.
     """
     from video.text_preprocessor import strip_nonspeech_artifacts
+    question = ""
     if dialogue:
+        question = _closing_question(rewrite, dialogue)
         script = "\n\n".join(turn["text"] for turn in dialogue)
     else:
         script = strip_nonspeech_artifacts((rewrite.get("script") or "").strip())
@@ -144,6 +173,8 @@ def build_narration(rewrite: dict, dialogue: list[dict] | None = None) -> str:
         intro.append(hook)
     elif hook and script:
         logger.info("Hook already spoken at the start of script — not repeating it")
+    if question:
+        outro.append(question)
     if reactions and not _spoken_duplicate(reactions, script):
         outro.append(reactions)
     if commentary and not _spoken_duplicate(commentary, script):

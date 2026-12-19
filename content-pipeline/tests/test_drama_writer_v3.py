@@ -290,7 +290,8 @@ class TestWriteStory(unittest.TestCase):
     def test_dialogue_first_draft_without_question(self):
         q = "Bạn chọn phe con dâu hay mẹ chồng?"
         res = w3.normalize_draft(_dlg_draft(), "conversation")
-        self.assertTrue(res["dialogue"][-1]["text"].endswith(q))
+        self.assertNotIn(q, res["dialogue"][-1]["text"])
+        self.assertTrue(res["script"].endswith(q))
         block = w3._first_draft_block(res)
         payload = json.loads(block.split("(toàn bộ):\n", 1)[1].split("\nHãy SỬA", 1)[0])
         self.assertFalse(payload["body"][-1]["text"].endswith(q))
@@ -374,7 +375,8 @@ class TestHook(unittest.TestCase):
             self.assertEqual(res["dialogue"][0]["speaker"], "A")
             self.assertEqual(set(res["beats"]), set(w3.BEAT_KEYS))
             self.assertEqual(len(res["opening_candidates"]), 3)
-            self.assertTrue(res["dialogue"][-1]["text"].endswith("con dâu hay mẹ chồng?"))
+            self.assertFalse(any("con dâu hay mẹ chồng?" in t["text"] for t in res["dialogue"]))
+            self.assertTrue(res["script"].endswith("con dâu hay mẹ chồng?"))
             self.assertEqual(res["script"].count("con dâu hay mẹ chồng?"), 1)
 
     def test_dialogue_critic_rewrite_and_drop(self):
@@ -402,7 +404,7 @@ class TestHook(unittest.TestCase):
         self.assertEqual(st, "approved")
         self.assertIn("KHÔNG được viết câu hỏi chọn phe", prompts[1])
         self.assertEqual(res["script"].count("con dâu hay mẹ chồng?"), 1)
-        self.assertTrue(res["dialogue"][-1]["text"].endswith("con dâu hay mẹ chồng?"))
+        self.assertFalse(any("con dâu hay mẹ chồng?" in t["text"] for t in res["dialogue"]))
 
     def test_question_in_dialogue_twice_is_retry(self):
         bad = _dlg_draft()

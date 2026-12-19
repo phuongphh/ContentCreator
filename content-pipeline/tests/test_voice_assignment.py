@@ -136,6 +136,47 @@ class NarratorTurnsTest(unittest.TestCase):
         self.assertEqual(dc.validate_dialogue_voices(
             dialogue, "conversation", dc.resolve_dialogue_voices({"A": "F", "B": "M"})), [])
 
+    def test_v3_closing_question_is_read_by_narrator(self):
+        _cfg({"TTS_VOICE_ID_DRAMA_NARRATOR": "NARR"})
+        import main_drama
+        q = "Bạn chọn phe con dâu hay mẹ chồng?"
+        rewrite = {"hook": "Một bí mật làm cả nhà rối tung.", "v3": True,
+                   "question": {"text": q, "option_a": "", "option_b": ""}}
+        # Stored the new way: the question is not in any character line.
+        dialogue = _turns(["F", "M"])
+        last_line = dialogue[-1]["text"]
+        narration = main_drama.build_narration(rewrite, dialogue)
+        self.assertEqual(dialogue[-1]["speaker"], "N")
+        self.assertTrue(dialogue[-1]["text"].startswith(q))
+        self.assertIn("Follow", dialogue[-1]["text"])
+        self.assertEqual(dialogue[-2]["text"], last_line)
+        self.assertEqual(narration.count(q), 1)
+        for t in dialogue:
+            self.assertIn(t["text"], narration)
+
+    def test_v3_question_glued_to_last_character_line_moves_to_narrator(self):
+        _cfg({"TTS_VOICE_ID_DRAMA_NARRATOR": "NARR"})
+        import main_drama
+        q = "Bạn chọn phe con dâu hay mẹ chồng?"
+        rewrite = {"v3": True, "question": {"text": q}}
+        # Scripts written before the fix: the question sits at the end of the last line.
+        dialogue = _turns(["F", "M"])
+        last_line = dialogue[-1]["text"]
+        dialogue[-1]["text"] = last_line + " " + q
+        narration = main_drama.build_narration(rewrite, dialogue)
+        characters = [t for t in dialogue if t["speaker"] != "N"]
+        self.assertEqual(characters[-1]["text"], last_line)
+        self.assertFalse(any(q in t["text"] for t in characters))
+        self.assertTrue(dialogue[-1]["text"].startswith(q))
+        self.assertEqual(narration.count(q), 1)
+
+    def test_old_writer_dialogue_gets_no_question_turn(self):
+        _cfg()
+        import main_drama
+        dialogue = _turns(["F", "M"])
+        main_drama.build_narration({"question": {"text": "Ai đúng?"}}, dialogue)
+        self.assertFalse(any("Ai đúng?" in t["text"] for t in dialogue))
+
     def test_cta_only_closing_still_goes_to_narrator(self):
         _cfg()
         import main_drama
