@@ -113,7 +113,10 @@ def _closing_question(rewrite: dict, dialogue: list[dict]) -> str:
         return ""
     q = rewrite.get("question")
     question = (q.get("text") if isinstance(q, dict) else "") or ""
-    question = question.strip()
+    # Same cleaning as the character lines (parse_dialogue), so the suffix match below
+    # works on a stored line and no markup reaches TTS or the subtitles.
+    from video.text_preprocessor import strip_nonspeech_artifacts
+    question = strip_nonspeech_artifacts(str(question).strip())
     if not question:
         return ""
     last = dialogue[-1]

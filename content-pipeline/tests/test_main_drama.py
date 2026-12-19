@@ -15,6 +15,60 @@ import storage.migrate as migrate
 import main_drama
 
 
+def _dialogue(n=4):
+    return [{"speaker": "AB"[i % 2], "display_name": ("Lan", "Minh")[i % 2],
+             "text": f"câu {i}"} for i in range(n)]
+
+
+class TestV3ClosingQuestion(unittest.TestCase):
+    """The take-a-side question of a v3 dialogue script is the narrator's line."""
+
+    Q = "Bạn chọn phe con dâu hay mẹ chồng?"
+
+    def setUp(self):
+        cta = patch.object(main_drama.config, "DRAMA_SUBSCRIBE_CTA", "")
+        cta.start()
+        self.addCleanup(cta.stop)
+
+    def test_question_is_a_narrator_turn_after_the_last_line(self):
+        dialogue = _dialogue()
+        narration = main_drama.build_narration(
+            {"v3": True, "question": {"text": self.Q}}, dialogue)
+        self.assertEqual([t["speaker"] for t in dialogue], ["A", "B", "A", "B", "N"])
+        self.assertEqual(dialogue[-1]["text"], self.Q)
+        self.assertEqual(dialogue[-2]["text"], "câu 3")
+        self.assertTrue(narration.endswith(self.Q))
+        self.assertEqual(narration.count(self.Q), 1)
+
+    def test_question_glued_to_last_line_moves_to_narrator(self):
+        dialogue = _dialogue()
+        dialogue[-1]["text"] += " " + self.Q
+        narration = main_drama.build_narration(
+            {"v3": True, "question": {"text": self.Q}}, dialogue)
+        self.assertEqual(dialogue[-2]["text"], "câu 3")
+        self.assertEqual(dialogue[-1], {"speaker": "N", "display_name": "", "text": self.Q})
+        self.assertEqual(narration.count(self.Q), 1)
+
+    def test_markup_in_question_is_cleaned_and_still_matched(self):
+        from processors.drama_rewriter import parse_dialogue
+        raw_q = "Bạn chọn **Lan** hay Minh?"
+        raw = _dialogue()
+        raw[-1]["text"] += " " + raw_q
+        dialogue = parse_dialogue({"dialogue": raw})
+        narration = main_drama.build_narration(
+            {"v3": True, "question": {"text": raw_q}}, dialogue)
+        self.assertNotIn("*", narration)
+        self.assertEqual(dialogue[-1]["text"], "Bạn chọn Lan hay Minh?")
+        self.assertEqual(dialogue[-2]["text"], "câu 3")
+        self.assertEqual(narration.count("Bạn chọn Lan hay Minh?"), 1)
+
+    def test_old_writer_dialogue_gets_no_question(self):
+        dialogue = _dialogue()
+        narration = main_drama.build_narration({"question": {"text": self.Q}}, dialogue)
+        self.assertNotIn(self.Q, narration)
+        self.assertEqual(len(dialogue), 4)
+
+
 class TestBuildNarration(unittest.TestCase):
     def setUp(self):
         # The subscribe-CTA guarantee is tested separately (TestNarrationCta);
