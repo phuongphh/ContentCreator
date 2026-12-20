@@ -13,6 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import config
+import config_drama
 import processors.drama_writer_v3 as w3
 from processors.drama_bg_queries import (
     clean_bg_query, extract_bg_queries, scene_queries,
@@ -106,6 +107,18 @@ class TestWriterBgQueries(unittest.TestCase):
         d["bg_queries"] = "rainy window"
         self.assertNotIn("bg_queries", w3.normalize_draft(d))
 
+    def test_flag_off_keeps_original_v4_prompt(self):
+        story = {"id": 1, "raw_content": "x", "metadata": {}}
+        with patch.object(config_drama, "DRAMA_BG_VIDEO_ENABLED", False):
+            for fmt in ("narrative", "conversation", "debate"):
+                self.assertNotIn("bg_queries", w3.build_prompt(story, "", fmt))
+
+    def test_flag_on_uses_clip_query_prompt(self):
+        story = {"id": 1, "raw_content": "x", "metadata": {}}
+        with patch.object(config_drama, "DRAMA_BG_VIDEO_ENABLED", True):
+            for fmt in ("narrative", "conversation", "debate"):
+                self.assertIn("bg_queries", w3.build_prompt(story, "", fmt))
+
     def test_dialogue_formats_keep_queries(self):
         d = _dlg_draft()
         d["bg_queries"] = QUERIES
@@ -129,7 +142,7 @@ class TestFindSceneClip(unittest.TestCase):
             self.addCleanup(p.stop)
         self.downloads = []
 
-        def fake_download(url, out):
+        def fake_download(url, out, **kw):
             self.downloads.append(url)
             with open(out, "wb") as f:
                 f.write(b"x")
@@ -186,6 +199,34 @@ class TestFindSceneClip(unittest.TestCase):
         self.assertEqual(s.call_count, 1)
         self.assertTrue(state["blocked"])
 
+    def test_spent_deadline_blocks_search_and_download(self):
+        state = {"downloads": 0, "remaining": lambda: 0.0}
+        with patch.object(pd, "_search_videos", return_value=[_fake_video(1)]) as s:
+            self.assertIsNone(pd.find_scene_clip("q q", set(), state))
+        s.assert_not_called()
+        self.assertEqual(self.downloads, [])
+
+    def test_deadline_expiring_after_search_skips_download(self):
+        left = iter([50.0, 50.0, 0.0, 0.0])
+        state = {"downloads": 0, "remaining": lambda: next(left)}
+        with patch.object(pd, "_search_videos", return_value=[_fake_video(1)]):
+            self.assertIsNone(pd.find_scene_clip("q q", set(), state))
+        self.assertEqual(self.downloads, [])
+
+    def test_remaining_budget_passed_to_download(self):
+        seen = []
+
+        def fake(url, out, **kw):
+            seen.append(kw)
+            with open(out, "wb") as f:
+                f.write(b"x")
+            return True
+        state = {"downloads": 0, "remaining": lambda: 40.0}
+        with patch.object(pd, "_search_videos", return_value=[_fake_video(1)]), \
+                patch.object(pd, "_download_file", side_effect=fake):
+            self.assertIsNotNone(pd.find_scene_clip("q q", set(), state))
+        self.assertIs(seen[0]["remaining"], state["remaining"])
+
     def test_no_matches_and_failed_download(self):
         with patch.object(pd, "_search_videos", return_value=[]):
             self.assertIsNone(pd.find_scene_clip("q q", set(), {}))
@@ -220,8 +261,11 @@ class TestReelClipMode(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.commands = []
 
-        def run(cmd, out):
+        self.timeouts = []
+
+        def run(cmd, out, **kw):
             self.commands.append(cmd)
+            self.timeouts.append(kw.get("timeout"))
             return out
         for p in (patch.object(dc, "_run_ffmpeg", side_effect=run),
                   patch.object(dc, "_resolve_scene_background",
@@ -290,7 +334,7 @@ class TestReelClipMode(unittest.TestCase):
         self.assertEqual(self.photo_resolver.call_count, 5)
 
     def test_clip_render_error_falls_back_to_photo(self):
-        def run(cmd, out):
+        def run(cmd, out, **kw):
             self.commands.append(cmd)
             return None if "-an" in cmd else out
         with patch.object(dc, "_run_ffmpeg", side_effect=run):
@@ -304,12 +348,39 @@ class TestReelClipMode(unittest.TestCase):
         self.assertEqual(self.photo_resolver.call_count, 5)
 
     def test_time_budget_bounds_extra_work(self):
-        ticks = iter(range(0, 1000, 60))  # fake clock: 60 s per reading
-        reel = self._reel(clock=lambda: next(ticks))
+        now = [0.0]
+        base = self._finder()
+
+        def slow_find(q, u, s):  # a lookup that burns the whole 90 s budget
+            now[0] += 100
+            return base(q, u, s)
+        reel = self._reel(clock=lambda: now[0], clip_finder=slow_find)
         self.assertIsNotNone(reel)
-        # budget 90s: start=0, scene0 at 60 (ok), scene1 at 120 (spent)
+        # lookup finished after the deadline: that scene and all later ones use photos
         self.assertEqual(len(self.seen), 1)
-        self.assertEqual(self.photo_resolver.call_count, 4)
+        self.assertEqual(self.photo_resolver.call_count, 5)
+        self.assertTrue(all("-an" not in c for c in self.commands))
+
+    def test_render_gets_remaining_budget_as_timeout(self):
+        now = [0.0]
+        base = self._finder()
+
+        def find(q, u, s):
+            now[0] += 30
+            return base(q, u, s)
+        self._reel(clock=lambda: now[0], clip_finder=find)
+        # scene 0: 90 - 30 = 60 s left for its ffmpeg run
+        self.assertEqual(self.timeouts[0], 60.0)
+        self.assertTrue(all(t <= 90 for t in self.timeouts[:2]))
+
+    def test_finder_state_exposes_shared_deadline(self):
+        states = []
+
+        def find(q, u, s):
+            states.append(s)
+            return None
+        self._reel(clip_finder=find, clock=lambda: 10.0)
+        self.assertEqual(states[0]["remaining"](), config_drama.DRAMA_BG_VIDEO_TIME_BUDGET_SECONDS)
 
     def test_switch_off_makes_no_stock_calls(self):
         with patch("video.pexels_downloader.find_scene_clip") as f:
@@ -327,19 +398,19 @@ class TestExperimentArm(unittest.TestCase):
         self.md = main_drama
 
     def test_off_means_no_enrollment(self):
-        with patch.object(config, "DRAMA_BG_VIDEO_ENABLED", False):
+        with patch.object(config_drama, "DRAMA_BG_VIDEO_ENABLED", False):
             self.assertIsNone(self.md.bg_experiment_arm(datetime(2026, 7, 2)))
 
     def test_default_is_off(self):
-        self.assertFalse(config.DRAMA_BG_VIDEO_ENABLED)
+        self.assertFalse(config_drama.DRAMA_BG_VIDEO_ENABLED)
 
     def test_even_day_clip_odd_day_photo(self):
-        with patch.object(config, "DRAMA_BG_VIDEO_ENABLED", True):
+        with patch.object(config_drama, "DRAMA_BG_VIDEO_ENABLED", True):
             self.assertEqual(self.md.bg_experiment_arm(datetime(2026, 7, 2)), "clip")
             self.assertEqual(self.md.bg_experiment_arm(datetime(2026, 7, 3)), "photo")
 
     def test_injected_clock_used(self):
-        with patch.object(config, "DRAMA_BG_VIDEO_ENABLED", True), \
+        with patch.object(config_drama, "DRAMA_BG_VIDEO_ENABLED", True), \
                 patch.object(self.md, "_bg_now", return_value=datetime(2026, 7, 30)):
             self.assertEqual(self.md.bg_experiment_arm(), "clip")
 

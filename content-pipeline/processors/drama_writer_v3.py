@@ -114,7 +114,10 @@ def _first_draft_block(first_draft: dict | None) -> str:
 def build_prompt(story: dict, fix_notes: str = "", fmt: str = "narrative",
                  first_draft: dict | None = None) -> str:
     name = "writer_v3" if fmt == "narrative" else "writer_v3_%s" % fmt
-    template = load_prompt("drama", name, version="v4")
+    # v5 adds the per-beat clip-search field; only the opt-in background
+    # experiment pays for it, everything else keeps the original v4 prompt.
+    version = "v5" if config_drama.DRAMA_BG_VIDEO_ENABLED else "v4"
+    template = load_prompt("drama", name, version=version)
     skeleton = json.dumps(_skeleton_of(story), ensure_ascii=False)
     return render(
         template,

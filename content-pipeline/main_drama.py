@@ -41,6 +41,7 @@ from difflib import SequenceMatcher
 sys.path.insert(0, os.path.dirname(__file__))
 
 import config
+import config_drama
 from storage.database import (
     init_db, insert_video, update_video_paths, update_video_status,
     update_video_metadata, get_videos_by_story, set_video_subtitles_burned,
@@ -89,7 +90,7 @@ def _bg_now() -> datetime:
 def bg_experiment_arm(now: datetime | None = None) -> str | None:
     """None when the switch is off (no enrollment); else "clip" on even local
     days of the month, "photo" on odd ones."""
-    if not config.DRAMA_BG_VIDEO_ENABLED:
+    if not config_drama.DRAMA_BG_VIDEO_ENABLED:
         return None
     day = (now or _bg_now()).day
     return "clip" if day % 2 == 0 else "photo"

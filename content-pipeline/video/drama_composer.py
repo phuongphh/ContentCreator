@@ -22,6 +22,7 @@ import wave
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import config
+import config_drama
 from video.video_composer import _scale_filter, _run_ffmpeg, compose_video
 from video.templates import load_template
 from video.templates.drama import DIALOGUE_LOWER_THIRD_SCENES
@@ -533,23 +534,30 @@ def _try_clip_segment(query, duration, width, height, seg_path, overlay_png,
     """
     if not query:
         return False
-    clock = clip_ctx["clock"]
-    if clock() - clip_ctx["start"] >= clip_ctx["budget"]:
+    remaining = clip_ctx["state"]["remaining"]
+    if remaining() <= 0:
         logger.info("Clip time budget spent — scene uses photo")
         return False
     try:
         clip = clip_ctx["finder"](query, clip_ctx["used_ids"], clip_ctx["state"])
         if not clip:
             return False
+        if remaining() <= 0:
+            logger.info("Clip time budget spent after lookup — scene uses photo")
+            return False
         if not _clip_is_usable(clip_ctx["probe"](clip), duration):
             logger.warning("Clip %s too short to cover scene — photo fallback",
                            os.path.basename(clip))
+            return False
+        left = remaining()
+        if left <= 0:
+            logger.info("Clip time budget spent before render — scene uses photo")
             return False
         cmd = build_scene_segment_command(
             clip, False, duration, width, height, seg_path,
             overlay_png=overlay_png, fill=fill, darken=True,
             timed_overlays=timed_overlays, is_video=True)
-        return _run_ffmpeg(cmd, seg_path) is not None
+        return _run_ffmpeg(cmd, seg_path, timeout=left) is not None
     except Exception as e:  # noqa: BLE001
         logger.warning("Clip scene failed (%s) — photo fallback", e)
         return False
@@ -587,12 +595,16 @@ def build_drama_scene_reel(
         if probe_duration is None:
             from video.pexels_downloader import get_video_duration as probe_duration
         clock = clock or _time.monotonic
+        start = clock()
+        budget = config_drama.DRAMA_BG_VIDEO_TIME_BUDGET_SECONDS
         clip_ctx = {
             "finder": clip_finder, "probe": probe_duration, "clock": clock,
-            "start": clock(), "budget": config.DRAMA_BG_VIDEO_TIME_BUDGET_SECONDS,
             "used_ids": set(),
+            # `remaining` is the one shared deadline: lookup, download, probe
+            # and render all stop or fall back once it reaches zero.
             "state": {"downloads": 0,
-                      "max_downloads": config.DRAMA_BG_VIDEO_MAX_DOWNLOADS},
+                      "max_downloads": config_drama.DRAMA_BG_VIDEO_MAX_DOWNLOADS,
+                      "remaining": lambda: budget - (clock() - start)},
         }
     if dialogue_turns and len(dialogue_turns) != len(dialogue_timeline or []):
         logger.error("Dialogue turns and audio timeline are inconsistent")
