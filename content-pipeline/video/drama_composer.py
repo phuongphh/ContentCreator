@@ -75,6 +75,7 @@ def build_scene_segment_command(background: str, is_lavfi: bool, duration: float
                                 zoom_in: bool = True,
                                 darken: bool = False,
                                 timed_overlays: dict[str, list[tuple[float, float]]] | None = None,
+                                is_video: bool = False,
                                 ) -> list[str]:
     """Build the ffmpeg command for ONE scene segment (pure, unit-testable).
 
@@ -135,6 +136,8 @@ def build_scene_segment_command(background: str, is_lavfi: bool, duration: float
     else:
         cmd += ["-vf", chain, "-map", "0:v"]
 
+    if is_video:
+        cmd += ["-an"]  # never carry the stock clip's own audio
     cmd += [
         "-t", str(duration),
         "-c:v", "libx264", "-preset", "medium", "-crf", "23",
@@ -509,6 +512,49 @@ def _scene_speaker_intervals(turns, timeline, scene_start, scene_end):
     return intervals
 
 
+# A clip shorter than its scene is looped only when at least this long (a
+# sub-2s clip looping many times reads as a glitch); shorter -> photo fallback.
+_MIN_LOOPABLE_CLIP_SECONDS = 2.0
+
+
+def _clip_is_usable(clip_seconds: float, scene_seconds: float) -> bool:
+    """True if the clip covers the scene by trimming or by a safe loop."""
+    if clip_seconds <= 0:
+        return False
+    return clip_seconds >= scene_seconds or clip_seconds >= _MIN_LOOPABLE_CLIP_SECONDS
+
+
+def _try_clip_segment(query, duration, width, height, seg_path, overlay_png,
+                      timed_overlays, fill, clip_ctx) -> bool:
+    """Render this scene from a stock clip. False = use the photo path instead.
+
+    Never raises: any failure (budget spent, no match, provider rejection,
+    download error, unusable/short media, ffmpeg error) just returns False.
+    """
+    if not query:
+        return False
+    clock = clip_ctx["clock"]
+    if clock() - clip_ctx["start"] >= clip_ctx["budget"]:
+        logger.info("Clip time budget spent — scene uses photo")
+        return False
+    try:
+        clip = clip_ctx["finder"](query, clip_ctx["used_ids"], clip_ctx["state"])
+        if not clip:
+            return False
+        if not _clip_is_usable(clip_ctx["probe"](clip), duration):
+            logger.warning("Clip %s too short to cover scene — photo fallback",
+                           os.path.basename(clip))
+            return False
+        cmd = build_scene_segment_command(
+            clip, False, duration, width, height, seg_path,
+            overlay_png=overlay_png, fill=fill, darken=True,
+            timed_overlays=timed_overlays, is_video=True)
+        return _run_ffmpeg(cmd, seg_path) is not None
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Clip scene failed (%s) — photo fallback", e)
+        return False
+
+
 def build_drama_scene_reel(
     template: dict,
     total_duration: float,
@@ -520,11 +566,34 @@ def build_drama_scene_reel(
     fill: bool = True,
     dialogue_turns: list[dict] | None = None,
     dialogue_timeline: list[tuple[float, float]] | None = None,
+    scene_queries: list[str | None] | None = None,
+    clip_finder=None,
+    clock=None,
+    probe_duration=None,
 ) -> str | None:
     """Render every scene as its own segment and concat them into one reel.
 
+    `scene_queries` (one phrase or None per scene) switches on the clip
+    background experiment: each scene tries a stock clip for its own phrase and
+    falls back to the normal photo path on any failure. None = unchanged.
+
     Returns the reel's path, or None on failure.
     """
+    clip_ctx = None
+    if scene_queries is not None:
+        import time as _time
+        if clip_finder is None:
+            from video.pexels_downloader import find_scene_clip as clip_finder
+        if probe_duration is None:
+            from video.pexels_downloader import get_video_duration as probe_duration
+        clock = clock or _time.monotonic
+        clip_ctx = {
+            "finder": clip_finder, "probe": probe_duration, "clock": clock,
+            "start": clock(), "budget": config.DRAMA_BG_VIDEO_TIME_BUDGET_SECONDS,
+            "used_ids": set(),
+            "state": {"downloads": 0,
+                      "max_downloads": config.DRAMA_BG_VIDEO_MAX_DOWNLOADS},
+        }
     if dialogue_turns and len(dialogue_turns) != len(dialogue_timeline or []):
         logger.error("Dialogue turns and audio timeline are inconsistent")
         return None
@@ -558,6 +627,13 @@ def build_drama_scene_reel(
                 lower_third["name"], lower_third.get("role", ""),
                 width, height, os.path.join(tmpdir, f"overlay_{i}.png"),
             )
+        if clip_ctx is not None:
+            query = scene_queries[i] if i < len(scene_queries) else None
+            clip_seg = os.path.join(tmpdir, f"scene_{i}.mp4")
+            if _try_clip_segment(query, duration, width, height, clip_seg,
+                                 overlay_png, timed_overlays, fill, clip_ctx):
+                segment_paths.append(clip_seg)
+                continue
         source, is_lavfi = _resolve_scene_background(scene, width, height, i,
                                                      thumbnail_prompt, gen_state)
         darken = (not is_lavfi) and scene["background"] == "illustration_dark"
@@ -602,6 +678,7 @@ def compose_drama_video(
     video_format: str = "shorts",
     dialogue_turns: list[dict] | None = None,
     dialogue_timeline: list[tuple[float, float]] | None = None,
+    scene_queries: list[str | None] | None = None,
 ) -> str | None:
     """Compose a full Drama video: multi-scene reel + audio + subtitles.
 
@@ -631,11 +708,14 @@ def compose_drama_video(
                 mixed_path = os.path.join(tmpdir, "audio_bgm.m4a")
                 audio_path = mix_background_music(audio_path, mixed_path, music_path=music_path)
 
+        reel_kwargs = {}
+        if scene_queries is not None:
+            reel_kwargs["scene_queries"] = scene_queries
         reel = build_drama_scene_reel(
             template, audio_duration, width, height, tmpdir,
             thumbnail_prompt=thumbnail_prompt, lower_third=lower_third,
             fill=True, dialogue_turns=dialogue_turns,
-            dialogue_timeline=dialogue_timeline,
+            dialogue_timeline=dialogue_timeline, **reel_kwargs,
         )
         if reel is None:
             if dialogue_turns:
