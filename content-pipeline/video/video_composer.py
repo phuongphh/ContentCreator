@@ -586,18 +586,18 @@ def _srt_time_to_sec(tc: str) -> float:
     return hours * 3600 + minutes * 60 + secs
 
 
-def _run_ffmpeg(cmd: list[str], output_path: str) -> str | None:
+def _run_ffmpeg(cmd: list[str], output_path: str, timeout: float = 600) -> str | None:
     """Run an ffmpeg command, log errors, return output_path on success."""
     logger.debug("FFmpeg cmd: %s", " ".join(cmd))
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         if result.returncode != 0:
             logger.error("FFmpeg failed:\n%s", result.stderr[-2000:])
             return None
         logger.info("Video composed: %s", output_path)
         return output_path
     except subprocess.TimeoutExpired:
-        logger.error("FFmpeg timed out after 600s")
+        logger.error("FFmpeg timed out after %ss", timeout)
         return None
     except FileNotFoundError:
         logger.error("ffmpeg not found — install ffmpeg first")

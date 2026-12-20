@@ -41,9 +41,11 @@ from difflib import SequenceMatcher
 sys.path.insert(0, os.path.dirname(__file__))
 
 import config
+import config_drama
 from storage.database import (
     init_db, insert_video, update_video_paths, update_video_status,
     update_video_metadata, get_videos_by_story, set_video_subtitles_burned,
+    set_video_experiment,
 )
 from storage.pipeline_state import get_int, set_int
 from storage.stories import get_by_status, get_ranked, update_status
@@ -69,6 +71,29 @@ DRAMA_DESTINATION = "drama_youtube"  # khoá trong channels.py
 RENDER_CYCLE_KEY = "drama_youtube.render_cycle_position"
 RENDER_CYCLE = ("conversation", "narrative", "narrative",
                 "debate", "narrative", "narrative")
+
+
+BG_EXPERIMENT_ID = "drama_bg_video"
+
+
+def _bg_now() -> datetime:
+    """Current product-local time (Asia/Ho_Chi_Minh, UTC+7, no DST). Patchable."""
+    from datetime import timedelta, timezone
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo("Asia/Ho_Chi_Minh")
+    except Exception:  # noqa: BLE001 - tzdata missing: fixed offset is identical
+        tz = timezone(timedelta(hours=7))
+    return datetime.now(tz)
+
+
+def bg_experiment_arm(now: datetime | None = None) -> str | None:
+    """None when the switch is off (no enrollment); else "clip" on even local
+    days of the month, "photo" on odd ones."""
+    if not config_drama.DRAMA_BG_VIDEO_ENABLED:
+        return None
+    day = (now or _bg_now()).day
+    return "clip" if day % 2 == 0 else "photo"
 
 
 def _normalize_speech(text: str) -> str:
@@ -396,6 +421,12 @@ def _render_story(story: dict) -> int | None:
         story_id=story_id,
     )
 
+    # Opt-in background experiment: the label records the ASSIGNED arm even if
+    # some/all clip scenes later fall back to photos.
+    bg_arm = bg_experiment_arm()
+    if bg_arm:
+        set_video_experiment(video_id, BG_EXPERIMENT_ID, bg_arm)
+
     base_dir = os.path.join(config.VIDEO_OUTPUT_DIR, "drama", date.today().isoformat())
     os.makedirs(base_dir, exist_ok=True)
 
@@ -448,12 +479,20 @@ def _render_story(story: dict) -> int | None:
     burn = config.should_burn_subtitles("short")
     from video.drama_composer import compose_drama_video
     video_path = os.path.join(base_dir, f"video_{video_id}.mp4")
+    compose_extra = {}
+    if bg_arm == "clip":
+        from processors.drama_bg_queries import scene_queries
+        from video.templates import load_template
+        template = load_template("drama", "shorts")
+        compose_extra["scene_queries"] = scene_queries(
+            template["scenes"], rewrite.get("bg_queries"))
     if not compose_drama_video(
         audio_path, srt_path if burn else None, video_path,
         thumbnail_prompt=rewrite.get("thumbnail_prompt"),
         lower_third=None,
         dialogue_turns=dialogue if timeline else None,
         dialogue_timeline=timeline,
+        **compose_extra,
     ):
         _fail(video_id, f"Composition failed for story {story_id}")
         return None

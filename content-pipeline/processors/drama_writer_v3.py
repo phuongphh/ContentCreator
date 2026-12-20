@@ -114,7 +114,10 @@ def _first_draft_block(first_draft: dict | None) -> str:
 def build_prompt(story: dict, fix_notes: str = "", fmt: str = "narrative",
                  first_draft: dict | None = None) -> str:
     name = "writer_v3" if fmt == "narrative" else "writer_v3_%s" % fmt
-    template = load_prompt("drama", name, version="v4")
+    # v5 adds the per-beat clip-search field; only the opt-in background
+    # experiment pays for it, everything else keeps the original v4 prompt.
+    version = "v5" if config_drama.DRAMA_BG_VIDEO_ENABLED else "v4"
+    template = load_prompt("drama", name, version=version)
     skeleton = json.dumps(_skeleton_of(story), ensure_ascii=False)
     return render(
         template,
@@ -167,7 +170,7 @@ def normalize_draft(draft: dict, fmt: str = "narrative") -> dict:
     if not V3_HARD_MIN_WORDS <= words <= V3_HARD_MAX_WORDS:
         raise ValueError("script has %d words, outside %d-%d" % (
             words, V3_HARD_MIN_WORDS, V3_HARD_MAX_WORDS))
-    return {
+    return _with_bg_queries(draft, {
         "title": str(draft["title"]),
         "hook": openings[0]["text"],
         "script": composed,
@@ -180,7 +183,16 @@ def normalize_draft(draft: dict, fmt: str = "narrative") -> dict:
         "question": {"text": question, "option_a": q["option_a"], "option_b": q["option_b"]},
         "narrative_format": "narrative",
         "v3": True,
-    }
+    })
+
+
+def _with_bg_queries(draft: dict, result: dict) -> dict:
+    """Attach valid per-beat stock search phrases; invalid/absent ones are dropped."""
+    from processors.drama_bg_queries import extract_bg_queries
+    queries = extract_bg_queries(draft)
+    if queries:
+        result["bg_queries"] = queries
+    return result
 
 
 class _QuestionInDialogue(ValueError):
@@ -216,7 +228,7 @@ def _normalize_dialogue(draft, fmt, beats, openings, q, question) -> dict:
     if not V3_HARD_MIN_WORDS <= words <= V3_HARD_MAX_WORDS:
         raise ValueError("dialogue has %d words, outside %d-%d" % (
             words, V3_HARD_MIN_WORDS, V3_HARD_MAX_WORDS))
-    return {
+    return _with_bg_queries(draft, {
         "title": str(draft["title"]),
         "hook": openings[0]["text"],
         "script": script,
@@ -230,7 +242,7 @@ def _normalize_dialogue(draft, fmt, beats, openings, q, question) -> dict:
         "question": {"text": question, "option_a": q["option_a"], "option_b": q["option_b"]},
         "narrative_format": fmt,
         "v3": True,
-    }
+    })
 
 
 def critique(result: dict, story_id=None) -> tuple[dict, int, list]:

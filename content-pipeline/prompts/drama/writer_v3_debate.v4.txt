@@ -7,6 +7,7 @@ Dựng từ KHUNG SƯỜN và BÌNH LUẬN thành đúng 5 nhịp: opening, cont
 Trường "question": MỘT câu hỏi chọn phe tự nhiên, trọn vẹn, tối đa 20 từ, nêu 2 lựa chọn ngắn nối bằng "hay", kết thúc bằng dấu hỏi.
 
 Đưa ra 3 câu mở đầu ứng viên thuộc 3 kiểu KHÁC NHAU. TUYỆT ĐỐI không dùng câu "tôi có sai không".
+
 {{FIRST_DRAFT}}{{FIX_NOTES}}
 KHUNG SƯỜN:
 {{SKELETON}}

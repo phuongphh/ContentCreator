@@ -7,6 +7,7 @@ Phần "script" 160-240 từ. KHÔNG viết đoạn bình luận dài của ngư
 Trường "question": viết MỘT câu hỏi chọn phe tự nhiên, trọn vẹn, tối đa 20 từ, nêu 2 lựa chọn ngắn nối bằng "hay", kết thúc bằng dấu hỏi. Ví dụ: "Theo bạn, cô dâu đúng hay mẹ chồng đúng?"
 
 Đưa ra 3 câu mở đầu ứng viên thuộc 3 kiểu KHÁC NHAU (ví dụ: shock, câu hỏi, lời thú nhận). TUYỆT ĐỐI không dùng câu "tôi có sai không".
+
 {{FIRST_DRAFT}}{{FIX_NOTES}}
 KHUNG SƯỜN:
 {{SKELETON}}

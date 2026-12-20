@@ -25,6 +25,7 @@ from urllib.request import Request, urlopen
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import config
+import config_drama
 from runtime_mode import data_path
 
 logger = logging.getLogger(__name__)
@@ -609,7 +610,7 @@ def _search_and_download(query: str, orientation: str) -> str | None:
 
 
 def _search_videos(query: str, per_page: int = 5,
-                   orientation: str = "landscape") -> list[dict]:
+                   orientation: str = "landscape", timeout: float = 15) -> list[dict]:
     """Search Pexels for videos."""
     global _last_pexels_error
     pexels_orient = "portrait" if orientation == "portrait" else "landscape"
@@ -624,7 +625,7 @@ def _search_videos(query: str, per_page: int = 5,
             "Authorization": config.PEXELS_API_KEY,
             "User-Agent": config.HTTP_USER_AGENT,
         })
-        with urlopen(req, timeout=15) as resp:
+        with urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode())
         _last_pexels_error = None  # Reset on success
         return data.get("videos", [])
@@ -687,16 +688,25 @@ def _find_best_file(files: list[dict], orientation: str = "landscape") -> dict |
     return candidates[0]
 
 
-def _download_file(url: str, output_path: str) -> bool:
-    """Download a file from URL to output_path."""
+def _download_file(url: str, output_path: str, timeout: float = 120,
+                   remaining=None) -> bool:
+    """Download a file from URL to output_path.
+
+    *remaining* (optional callable -> seconds left in a shared deadline) caps the
+    socket timeout and aborts the download once the deadline is spent.
+    """
     try:
         req = Request(url, headers={"User-Agent": config.HTTP_USER_AGENT})
-        with urlopen(req, timeout=120) as resp:
+        if remaining is not None:
+            timeout = max(0.1, min(timeout, remaining()))
+        with urlopen(req, timeout=timeout) as resp:
             total = int(resp.headers.get("Content-Length", 0))
             downloaded = 0
 
             with open(output_path, "wb") as f:
                 while True:
+                    if remaining is not None and remaining() <= 0:
+                        raise TimeoutError("shared time budget spent")
                     chunk = resp.read(1024 * 1024)  # 1MB chunks
                     if not chunk:
                         break
@@ -715,6 +725,102 @@ def _download_file(url: str, output_path: str) -> bool:
         if os.path.exists(output_path):
             os.remove(output_path)
         return False
+
+
+# ---------------------------------------------------------------------------
+# Drama scene clips (experiment "drama_bg_video")
+# ---------------------------------------------------------------------------
+
+# Separate cache + history so the AI channel's pool/anti-repeat log is untouched.
+DRAMA_CLIP_CACHE_DIR = data_path(
+    "cache/drama_clips",
+    os.path.join(os.path.dirname(__file__), "assets", "backgrounds", "drama_clip_cache"))
+
+
+def _drama_recent_file() -> str:
+    return os.path.join(DRAMA_CLIP_CACHE_DIR, ".recent_drama_clips.json")
+
+
+def _load_drama_recent() -> list[str]:
+    try:
+        with open(_drama_recent_file(), encoding="utf-8") as f:
+            data = json.load(f)
+        return [str(x) for x in data] if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _record_drama_used(name: str, window: int) -> None:
+    """Same anti-repeat scheme as _record_used (best-effort, capped window)."""
+    recent = [n for n in _load_drama_recent() if n != name]
+    recent.append(name)
+    recent = recent[-max(1, window):]
+    try:
+        os.makedirs(DRAMA_CLIP_CACHE_DIR, exist_ok=True)
+        with open(_drama_recent_file(), "w", encoding="utf-8") as f:
+            json.dump(recent, f)
+    except OSError as e:
+        logger.debug("Could not persist drama clip history: %s", e)
+
+
+def find_scene_clip(query: str, used_ids: set, state: dict) -> str | None:
+    """Portrait Pexels clip for one drama scene's own *query*, or None.
+
+    - never returns a clip id already in *used_ids* (per-video uniqueness; the
+      chosen id is added), and prefers clips not in the recent-use history;
+    - clips are cached by Pexels video id (cache hits cost no download);
+    - *state* is shared across the video's scenes: ``downloads`` counts NEW
+      download attempts against ``max_downloads`` (hard ceiling) and ``blocked``
+      is set once the provider rejects the key so later scenes skip it.
+    """
+    if not query or not query.strip() or state.get("blocked"):
+        return None
+    if not config.PEXELS_API_KEY:
+        return None
+    remaining = state.get("remaining")  # optional shared-deadline callable
+    if remaining is not None and remaining() <= 0:
+        return None
+    if remaining is not None:
+        videos = _search_videos(query, per_page=5, orientation="portrait",
+                                timeout=max(0.1, min(15, remaining())))
+    else:
+        videos = _search_videos(query, per_page=5, orientation="portrait")
+    if _last_pexels_error in _FATAL_PEXELS_ERRORS:
+        state["blocked"] = True
+        logger.error("Pexels rejected drama clip search (%s) — photos from now on",
+                     _last_pexels_error)
+        return None
+    recent = set(_load_drama_recent())
+    fresh, repeats = [], []
+    for video in videos or []:
+        vid = video.get("id")
+        if vid is None or vid in used_ids:
+            continue
+        name = f"pexels_{vid}_portrait.mp4"
+        (repeats if name in recent else fresh).append((vid, name, video))
+    max_downloads = state.get("max_downloads", config_drama.DRAMA_BG_VIDEO_MAX_DOWNLOADS)
+    os.makedirs(DRAMA_CLIP_CACHE_DIR, exist_ok=True)
+    for vid, name, video in fresh + repeats:
+        path = os.path.join(DRAMA_CLIP_CACHE_DIR, name)
+        if not os.path.exists(path):
+            best = _find_best_file(video.get("video_files", []), orientation="portrait")
+            if not best or not best.get("link"):
+                continue
+            if state.get("downloads", 0) >= max_downloads:
+                continue  # ceiling reached: only cached candidates remain usable
+            if remaining is not None and remaining() <= 0:
+                return None  # budget spent: no further downloads
+            state["downloads"] = state.get("downloads", 0) + 1
+            if remaining is not None:
+                ok = _download_file(best["link"], path, remaining=remaining)
+            else:
+                ok = _download_file(best["link"], path)
+            if not ok:
+                continue
+        used_ids.add(vid)
+        _record_drama_used(name, config.BG_RECENT_WINDOW)
+        return path
+    return None
 
 
 if __name__ == "__main__":
