@@ -102,7 +102,16 @@ def _story_script_block(story: dict) -> str:
         except json.JSONDecodeError:
             rewritten = None
     title = (rewritten or {}).get("title") or story.get("title") or f"Story {story['id']}"
-    script = (rewritten or {}).get("script") or story.get("raw_content") or ""
+    parts = (rewritten or {}).get("parts")
+    part_scripts = [
+        str(p.get("script")).strip() for p in parts
+        if isinstance(p, dict) and p.get("script")
+    ] if isinstance(parts, list) else []
+    if len(part_scripts) > 1:
+        # Multi-part story: assemble every part in order, not just part 1.
+        script = "\n\n".join(part_scripts)
+    else:
+        script = (rewritten or {}).get("script") or story.get("raw_content") or ""
     return f"--- Story #{story['id']}: {title} ---\n{script}"
 
 

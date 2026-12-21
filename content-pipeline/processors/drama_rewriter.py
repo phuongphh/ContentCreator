@@ -552,7 +552,7 @@ def _rewrite_story(story_id: int, force_format: str | None = None) -> dict | Non
     if config_drama.DRAMA_CATEGORY_PLAN_ENABLED and not assignment:
         from processors.drama_categories import style_hint
         narrative_format = style_hint(story)
-    if config_drama.DRAMA_V3_ENABLED:
+    if config_drama.DRAMA_MULTIPART_ENABLED and force_format not in config.DRAMA_DIALOGUE_FORMATS:
         from processors import drama_writer_v3
         total_parts = drama_writer_v3.multipart_count(story)
         if total_parts > 1:
@@ -570,6 +570,8 @@ def _rewrite_story(story_id: int, force_format: str | None = None) -> dict | Non
             update_status(story_id, "approved",
                           rewritten_content=json.dumps(v3_result, ensure_ascii=False))
             return v3_result
+    if config_drama.DRAMA_V3_ENABLED:
+        from processors import drama_writer_v3
         if narrative_format == "narrative":
             status, v3_result = drama_writer_v3.write_story_v3(story)
         else:
@@ -782,6 +784,12 @@ def rewrite_all_scored_detailed(limit: int = 10) -> RewriteCounts:
     return RewriteCounts(parsed, approved, needs_review)
 
 
+def _single_part(story: dict) -> bool:
+    """True when the story would be written as one part (dialogue-capable)."""
+    from processors import drama_writer_v3
+    return drama_writer_v3.multipart_count(story) <= 1
+
+
 def rewrite_for_stock(limit: int = 10, max_retries: int = 3) -> dict:
     """Stock-driven generation: no narrative while stock exists; dialogue
     formats only when stock < 4, at most 1 per format, retry up to max_retries."""
@@ -801,6 +809,7 @@ def rewrite_for_stock(limit: int = 10, max_retries: int = 3) -> dict:
             s for s in get_ranked("pending", "drama")
             if s.get("quality_score") is not None
             and not s.get("rewritten_content") and s["id"] not in used
+            and (fmt == "narrative" or _single_part(s))
         ][:limit]
         if not candidates:
             continue
