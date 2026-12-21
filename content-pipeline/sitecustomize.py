@@ -31,5 +31,22 @@ def _disable_dotenv():
     dotenv.load_dotenv = lambda *args, **kwargs: False
 
 
+class _TestModuleFinder:
+    """Disable dotenv as soon as a top-level `test_*` module is imported.
+
+    Covers runners whose argv doesn't reveal a test run (e.g. `python -`
+    with unittest discovery). Runs before the test module body executes, so
+    before any `config` import it triggers. Never loads anything itself.
+    """
+
+    @staticmethod
+    def find_spec(name, path=None, target=None):
+        if path is None and name.startswith("test_"):
+            _disable_dotenv()
+        return None
+
+
 if _is_test_run(getattr(sys, "orig_argv", [])):
     _disable_dotenv()
+else:
+    sys.meta_path.insert(0, _TestModuleFinder)
