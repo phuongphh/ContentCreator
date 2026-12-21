@@ -13,16 +13,8 @@ import config
 
 
 def _reload_config_ignoring_dotenv():
-    """Reload config WITHOUT reading a developer's real `.env`.
-
-    config.py calls `load_dotenv(override=True)`, so on a checkout whose `.env`
-    sets e.g. TTS_API_VERSION=v2 every `importlib.reload(config)` re-applies it
-    over whatever the test put in (or removed from) os.environ — making
-    default/override assertions depend on the machine. Stubbing load_dotenv for
-    the duration of the reload keeps os.environ the only input.
-    """
-    with patch("dotenv.load_dotenv", lambda *a, **kw: False):
-        importlib.reload(config)
+    """Reload config; config skips .env under the test suite."""
+    importlib.reload(config)
 
 
 class TestFlagDefaults(unittest.TestCase):

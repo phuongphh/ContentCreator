@@ -5,7 +5,6 @@ import importlib
 import os
 import sys
 import unittest
-from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -24,15 +23,13 @@ class TestModelTiers(unittest.TestCase):
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
-            with patch("dotenv.load_dotenv", lambda *a, **kw: False):
-                importlib.reload(config)
+            importlib.reload(config)
 
         self.addCleanup(restore)
         for k in _KEYS:
             os.environ.pop(k, None)
         os.environ.update(env)
-        with patch("dotenv.load_dotenv", lambda *a, **kw: False):
-            importlib.reload(config)
+        importlib.reload(config)
 
     def test_defaults(self):
         self._reload()
