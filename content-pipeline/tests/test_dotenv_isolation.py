@@ -18,6 +18,10 @@ from unittest.mock import patch
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
+import sitecustomize  # noqa: E402  (same hook; explicit when PYTHONPATH is unset)
+
+sitecustomize._disable_dotenv()
+
 SYNTHETIC_ENV = {
     "TTS_VOICE_ID_DRAMA": "synthetic_voice",
     "TTS_VOICE_ID_DRAMA_GIRL": "synthetic_girl",
