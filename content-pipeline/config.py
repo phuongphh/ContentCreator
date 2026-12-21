@@ -1,9 +1,42 @@
 import os
+import sys
+
 from dotenv import load_dotenv
 
 from runtime_mode import DEVELOPMENT, data_path, state_path
 
-if not DEVELOPMENT:
+
+def _imported_by_test_suite() -> bool:
+    """True when the test suite is the one importing config.
+
+    The suite must never pick up the host's real `.env`: `load_dotenv(override=True)`
+    below would overwrite the values tests set (voices, flags, timing mode) with the
+    machine's own, so tests went red on any host with a real `.env` (21/12/2026).
+    The check lives here, at the only place `.env` is read, so it holds for every way
+    of running tests (full discovery, `-m unittest tests.test_x`, `python
+    tests/test_x.py`, pytest) without PYTHONPATH or per-test stubs.
+
+    Signals: a test runner was started (`-m unittest`, pytest loaded, or a `test_*.py`
+    file run as a script), or a test module (`test_*` at top level or under `tests.`)
+    is already being imported.
+    Pipeline, bot and CLI processes load no such module, so they keep reading `.env`.
+    """
+    argv = getattr(sys, "orig_argv", sys.argv)
+    if "-m" in argv and argv[argv.index("-m") + 1:argv.index("-m") + 2] == ["unittest"]:
+        return True
+    main_file = getattr(sys.modules.get("__main__"), "__file__", None) or ""
+    if os.path.basename(main_file).startswith("test_"):
+        return True
+    for name in list(sys.modules):
+        if name in ("pytest", "_pytest"):
+            return True
+        leaf = name.rsplit(".", 1)[-1]
+        if leaf.startswith("test_") and ("." not in name or name.startswith("tests.")):
+            return True
+    return False
+
+
+if not DEVELOPMENT and not _imported_by_test_suite():
     load_dotenv(override=True)
 
 # API Keys

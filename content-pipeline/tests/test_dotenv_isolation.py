@@ -1,4 +1,4 @@
-"""A discoverable .env must not change config under test (sitecustomize.py).
+"""A discoverable .env must not change config under test (config._imported_by_test_suite).
 
 The synthetic .env lives in a temporary directory next to a private copy of
 config.py, which is exactly where python-dotenv's find_dotenv() looks. No real
@@ -9,7 +9,9 @@ from __future__ import annotations
 import importlib.util
 import os
 import shutil
+import subprocess
 import sys
+import textwrap
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,10 +19,6 @@ from unittest.mock import patch
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
-
-import sitecustomize  # noqa: E402  (same hook; explicit when PYTHONPATH is unset)
-
-sitecustomize._disable_dotenv()
 
 SYNTHETIC_ENV = {
     "TTS_VOICE_ID_DRAMA": "synthetic_voice",
@@ -82,6 +80,47 @@ class DotenvIsolationTests(unittest.TestCase):
         os.environ["TTS_VOICE_ID_DRAMA"] = "explicit_voice"
         cfg = _load("config_dotenv_probe_explicit", self.root / "config.py")
         self.assertEqual(cfg.TTS_VOICE_ID_DRAMA, "explicit_voice")
+
+
+class RuntimeStillReadsDotenvTests(unittest.TestCase):
+    """Outside the test suite config must keep `load_dotenv(override=True)`.
+
+    Each case runs a fresh interpreter (no test module, no unittest runner) against
+    the private config copy and its synthetic .env, so no real .env is involved.
+    """
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        shutil.copy(APP / "config.py", self.root / "config.py")
+        (self.root / ".env").write_text(
+            "".join(f"{k}={v}\n" for k, v in SYNTHETIC_ENV.items()), encoding="utf-8")
+
+    def _child(self, script):
+        env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "SYSTEMROOT")}
+        env.update(PYTHONPATH=os.pathsep.join([str(self.root), str(APP)]),
+                   CONTENT_RUNTIME_MODE="production", TTS_VOICE_ID_DRAMA="from_process_env")
+        result = subprocess.run([sys.executable, "-c", textwrap.dedent(script)], env=env,
+                                cwd=self.root, capture_output=True, text=True, timeout=90)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+        return result.stdout.strip()
+
+    def test_pipeline_process_still_overrides_from_dotenv(self):
+        out = self._child("""
+            import config
+            print(config.TTS_VOICE_ID_DRAMA, config.SUBTITLE_TIMING_MODE)
+        """)
+        self.assertEqual(out, "synthetic_voice synthetic_mode")
+
+    def test_process_running_a_test_module_skips_dotenv(self):
+        (self.root / "test_probe_module.py").write_text(
+            "import config\nVALUE = config.TTS_VOICE_ID_DRAMA\n", encoding="utf-8")
+        out = self._child("""
+            import test_probe_module
+            print(test_probe_module.VALUE)
+        """)
+        self.assertEqual(out, "from_process_env")
 
 
 if __name__ == "__main__":
