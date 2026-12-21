@@ -369,7 +369,9 @@ def _upcoming_post_days(count: int) -> list[datetime]:
     """Next `count` free YouTube short slots of the drama channel (existing cadence)."""
     from scheduler.post_scheduler import CADENCE, free_slots
     specs = CADENCE[("drama_youtube", "drama", "short")]
-    now = _bg_now().replace(tzinfo=None)
+    # Same clock as scheduler.post_scheduler.schedule_video (naive host-local
+    # datetime.now()), so predicted slots match the slots actually assigned.
+    now = datetime.now()
     return free_slots(DRAMA_DESTINATION, specs, now, days=max(30, count * 2))[:count]
 
 

@@ -75,6 +75,23 @@ class TestSchedule(unittest.TestCase):
         self.assertEqual(cats.category_hashtag("khac"), "")
 
 
+class TestUpcomingSlotsClock(CategoryBase):
+    def test_uses_scheduler_clock_not_bg_now(self):
+        import scheduler.post_scheduler as ps
+        captured = {}
+
+        def fake_free(dest, specs, now, days=30):
+            captured["now"] = now
+            return []
+
+        with patch.object(ps, "free_slots", side_effect=fake_free), \
+             patch.object(main_drama, "_bg_now",
+                          return_value=datetime(2000, 1, 1, 13)):
+            main_drama._upcoming_post_days(1)
+        self.assertIsNone(captured["now"].tzinfo)
+        self.assertNotEqual(captured["now"].year, 2000)
+
+
 class TestRenderSelection(CategoryBase):
     def _render(self, slot, summary):
         with patch.object(main_drama, "_render_budget", side_effect=lambda l: l), \
