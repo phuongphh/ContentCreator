@@ -554,6 +554,22 @@ def _rewrite_story(story_id: int, force_format: str | None = None) -> dict | Non
         narrative_format = style_hint(story)
     if config_drama.DRAMA_V3_ENABLED:
         from processors import drama_writer_v3
+        total_parts = drama_writer_v3.multipart_count(story)
+        if total_parts > 1:
+            # Multi-part stories are always told as narrative: no rotation slot is
+            # consumed. Any invalid part fails the whole story; nothing partial is saved.
+            status, v3_result = drama_writer_v3.write_story_multipart(story, total_parts)
+            if status == "retry":
+                return None
+            if status == "needs_review":
+                update_status(story_id, "needs_review",
+                              rewritten_content=json.dumps(v3_result, ensure_ascii=False))
+                return None
+            if status != "approved":
+                return None
+            update_status(story_id, "approved",
+                          rewritten_content=json.dumps(v3_result, ensure_ascii=False))
+            return v3_result
         if narrative_format == "narrative":
             status, v3_result = drama_writer_v3.write_story_v3(story)
         else:

@@ -1,0 +1,198 @@
+"""Part B — rendering and queueing multi-part stories (all external services mocked)."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import config_drama
+import main_drama
+import storage.database as db
+try:
+    from tests.test_main_drama import RenderBase
+except ImportError:  # run from inside the tests directory
+    from test_main_drama import RenderBase
+
+QUESTION = "Theo bạn, cô con dâu đúng hay mẹ chồng đúng?"
+CLIFF = "Và rồi cánh cửa bật mở, người đứng đó là"
+RECAP = "Ở phần trước, Lan phát hiện chồng giấu tiền."
+
+
+def _rewrite(total=2):
+    parts = []
+    for i in range(1, total + 1):
+        part = {"part": i, "total": total, "hook": RECAP if i > 1 else f"Mở đầu {i}",
+                "recap": RECAP if i > 1 else "",
+                "script": (RECAP + " " if i > 1 else "") + f"Diễn biến phần {i}.",
+                "beats": {}, "opening_candidates": []}
+        if i < total:
+            part["cliffhanger"] = CLIFF
+            part["script"] += "\n\n" + CLIFF
+        else:
+            part["question"] = {"text": QUESTION}
+            part["script"] += "\n\n" + QUESTION
+        parts.append(part)
+    return {"title": "Chuyện nhà chồng", "hook": parts[0]["hook"], "script": parts[0]["script"],
+            "vn_commentary": "", "vn_reactions": "", "thumbnail_prompt": "t",
+            "tags": ["drama"], "narrative_format": "narrative", "v3": True,
+            "multipart": True, "total_parts": total, "parts": parts}
+
+
+class MultipartRenderBase(RenderBase):
+    def setUp(self):
+        super().setUp()
+        self.tts_ok = True
+        self.dispatched = []
+        for target, value in ((config_drama, ("DRAMA_MULTIPART_ENABLED", True)),
+                              (config_drama, ("DRAMA_CATEGORY_PLAN_ENABLED", False)),
+                              (db.config, ("VIDEO_OUTPUT_DIR", self.tmp))):
+            p = patch.object(target, *value)
+            p.start()
+            self.addCleanup(p.stop)
+        cta = patch.object(main_drama.config, "DRAMA_SUBSCRIBE_CTA", "Follow để nghe chuyện đời mỗi ngày")
+        cta.start()
+        self.addCleanup(cta.stop)
+
+    def _fake_tts(self, text, track, output_path):
+        if not self.tts_ok:
+            return None
+        with open(output_path, "wb") as f:
+            f.write(b"audio")
+        return output_path
+
+    def _fake_srt(self, text, duration, output_path):
+        with open(output_path, "w") as f:
+            f.write("1\n00:00:00,000 --> 00:00:01,000\nx\n")
+        return output_path
+
+    def _fake_compose(self, audio, srt, output_path, **kwargs):
+        with open(output_path, "wb") as f:
+            f.write(b"video")
+        return output_path
+
+    def _render_all(self, budget=lambda limit: limit, limit=1):
+        def dispatch(video_id):
+            self.dispatched.append(video_id)
+            return True
+
+        with patch("video.tts_client.synthesize_for_track", side_effect=self._fake_tts), \
+             patch("video.tts_client.get_audio_duration", return_value=60.0), \
+             patch("video.subtitle_generator.generate_srt", side_effect=self._fake_srt), \
+             patch("video.drama_composer.compose_drama_video", side_effect=self._fake_compose), \
+             patch("video.image_generator.generate_illustration", return_value=None), \
+             patch("notifier.review_bot.auto_dispatch", side_effect=dispatch), \
+             patch.object(main_drama, "_render_budget", side_effect=budget), \
+             patch.object(main_drama, "_reschedule_unqueued_videos"), \
+             patch.object(main_drama, "_dispatch_stuck_videos"):
+            return main_drama.render_approved_stories(limit=limit)
+
+    def _story_videos(self, story_id):
+        return sorted(db.get_videos_by_story(story_id), key=lambda v: v["id"])
+
+
+class TestMultipartRender(MultipartRenderBase):
+    def test_two_part_story_makes_two_ordered_videos(self):
+        story = self._make_story(rewritten=_rewrite(2))
+        created = self._render_all()
+        self.assertEqual(len(created), 2)
+        self.assertEqual(self.dispatched, created)  # dispatched (hence slotted) in part order
+        first, second = (db.get_video(v) for v in created)
+        self.assertIn("(Phần 1/2)", first["youtube_title"])
+        self.assertIn("(Phần 2/2)", second["youtube_title"])
+        text1 = first["script_text"]
+        self.assertIn(CLIFF, text1)
+        self.assertIn("Phần tiếp theo ngày mai, follow để không bỏ lỡ.", text1)
+        self.assertGreater(text1.index("Phần tiếp theo"), text1.index(CLIFF))
+        self.assertNotIn(QUESTION, text1)
+        self.assertNotIn("Follow để nghe chuyện đời", text1)
+        text2 = second["script_text"]
+        self.assertIn(QUESTION, text2)
+        self.assertNotIn("Phần tiếp theo ngày mai", text2)
+        self.assertIn("Follow để nghe chuyện đời", text2)
+        self.assertEqual(text2.count(RECAP), 1)
+        from storage.stories import get_story
+        self.assertEqual(get_story(story["id"])["status"], "produced")
+
+    def test_teaser_is_configurable(self):
+        self._make_story(rewritten=_rewrite(2))
+        with patch.object(config_drama, "DRAMA_MULTIPART_TEASER", "Mai xem tiếp nhé, follow đi."):
+            created = self._render_all()
+        self.assertIn("Mai xem tiếp nhé, follow đi.", db.get_video(created[0])["script_text"])
+
+    def test_switch_off_renders_one_video_from_part_one(self):
+        story = self._make_story(rewritten=_rewrite(2))
+        with patch.object(config_drama, "DRAMA_MULTIPART_ENABLED", False):
+            created = self._render_all()
+        self.assertEqual(len(created), 1)
+        self.assertNotIn("(Phần", db.get_video(created[0])["youtube_title"])
+        from storage.stories import get_story
+        self.assertEqual(get_story(story["id"])["status"], "produced")
+
+    def test_failed_part_is_retried_alone_and_story_produced_after(self):
+        story = self._make_story(rewritten=_rewrite(2))
+        calls = {"n": 0}
+        original = self._fake_tts
+
+        def flaky(text, track, output_path):
+            calls["n"] += 1
+            return None if calls["n"] == 2 else original(text, track, output_path)
+
+        self.tts_ok = True
+        with patch.object(self, "_fake_tts", side_effect=flaky):
+            first_run = self._render_all()
+        from storage.stories import get_story
+        self.assertEqual(len(first_run), 1)
+        self.assertEqual(get_story(story["id"])["status"], "approved")
+        statuses = [(v["youtube_title"][-9:], v["status"]) for v in self._story_videos(story["id"])]
+        self.assertEqual(statuses[1][1], "failed")
+
+        second_run = self._render_all()
+        self.assertEqual(len(second_run), 1)
+        self.assertIn("(Phần 2/2)", db.get_video(second_run[0])["youtube_title"])
+        self.assertNotIn(first_run[0], second_run)
+        self.assertEqual(get_story(story["id"])["status"], "produced")
+        # Part 1 was never rendered again.
+        titles = [v["youtube_title"] for v in self._story_videos(story["id"])
+                  if v["status"] != "failed"]
+        self.assertEqual(len(titles), 2)
+
+    def test_one_free_slot_starts_a_single_part_story_instead(self):
+        multi = self._make_story(rewritten=_rewrite(2), status="approved")
+        from storage.stories import insert_story, update_status, get_story
+        single_id = insert_story("reddit", "single-1", "raw single")
+        update_status(single_id, "approved", rewritten_content=json.dumps(
+            {"title": "Truyện lẻ", "hook": "Mở", "script": "Nội dung truyện lẻ.",
+             "tags": ["drama"], "thumbnail_prompt": "t"}))
+        created = self._render_all(budget=lambda limit: min(limit, 1))
+        self.assertEqual(len(created), 1)
+        self.assertEqual(db.get_video(created[0])["story_id"], single_id)
+        self.assertEqual(self._story_videos(multi["id"]), [])
+        self.assertEqual(get_story(multi["id"])["status"], "approved")
+
+    def test_three_parts_need_three_slots(self):
+        self._make_story(rewritten=_rewrite(3))
+        self.assertEqual(self._render_all(budget=lambda limit: min(limit, 2)), [])
+        self.assertEqual(len(self._render_all()), 3)
+
+
+class TestPartViewAndMarkers(unittest.TestCase):
+    def test_part_titles_are_parsed_back(self):
+        m = main_drama.PART_TITLE_RE.search("Chuyện nhà chồng (Phần 2/3)")
+        self.assertEqual((m.group(1), m.group(2)), ("2", "3"))
+        self.assertIsNone(main_drama.PART_TITLE_RE.search("Chuyện nhà chồng"))
+
+    def test_non_final_view_has_teaser_and_no_question(self):
+        view = main_drama._part_view(_rewrite(2), 1, 2)
+        self.assertEqual(view["vn_commentary"], config_drama.DRAMA_MULTIPART_TEASER)
+        self.assertNotIn("question", view)
+        final = main_drama._part_view(_rewrite(2), 2, 2)
+        self.assertEqual(final["question"]["text"], QUESTION)
+        self.assertEqual(final["vn_commentary"], "")
+
+
+if __name__ == "__main__":
+    unittest.main()
