@@ -538,7 +538,20 @@ def _rewrite_story(story_id: int, force_format: str | None = None) -> dict | Non
         already = isinstance(meta, dict) and "drama_youtube_narrative" in meta
         if not already:
             assignment = {"sequence": assignment["sequence"], "format": force_format}
+    if config_drama.DRAMA_CATEGORY_PLAN_ENABLED:
+        # Per-story style from the scorer's hint replaces the rotation. A story
+        # that already carries an assigned format keeps it (save_narrative
+        # refuses to change an assignment).
+        from processors.drama_categories import style_hint
+        meta = story.get("metadata")
+        already = isinstance(meta, dict) and "drama_youtube_narrative" in meta
+        if assignment and not already:
+            assignment = {"sequence": assignment["sequence"],
+                          "format": style_hint(story)}
     narrative_format = assignment["format"] if assignment else "narrative"
+    if config_drama.DRAMA_CATEGORY_PLAN_ENABLED and not assignment:
+        from processors.drama_categories import style_hint
+        narrative_format = style_hint(story)
     if config_drama.DRAMA_V3_ENABLED:
         from processors import drama_writer_v3
         if narrative_format == "narrative":
@@ -796,6 +809,56 @@ def rewrite_for_stock(limit: int = 10, max_retries: int = 3) -> dict:
         if st in saved:
             saved[st] += 1
     return {"attempts": attempts, "generated": generated,
+            "approved": saved["approved"], "needs_review": saved["needs_review"]}
+
+
+def rewrite_for_category_stock(max_retries: int = 3) -> dict:
+    """Category-stock generation (part B): for each category in the weekly plan,
+    if fewer than DRAMA_CATEGORY_STOCK_MIN written-but-unproduced scripts exist,
+    write ONE more — the top-scored passing unwritten story of that category.
+    Nothing is written (no model call) when every category has enough stock."""
+    from processors import drama_categories as cats
+    import config_drama
+    approved = get_by_status("approved", limit=None, track="drama")
+    stock = cats.stock_by_category(approved)
+    ranked_pending = [
+        s for s in get_ranked("pending", "drama")
+        if s.get("quality_score") is not None and not s.get("rewritten_content")
+    ]
+    attempts: dict[str, int] = {}
+    generated: dict[str, int] = {}
+    written: dict[str, int] = {}
+    used: set[int] = set()
+    for cat in cats.scheduled_categories():
+        if stock.get(cat, 0) >= config_drama.DRAMA_CATEGORY_STOCK_MIN:
+            continue
+        story = next((s for s in ranked_pending
+                      if cats.story_category(s) == cat and s["id"] not in used), None)
+        if story is None:
+            continue
+        used.add(story["id"])
+        written[cat] = story["id"]
+        attempts[cat] = 0
+        generated[cat] = 0
+        for _ in range(max_retries):
+            attempts[cat] += 1
+            try:
+                result = rewrite_story(story["id"])
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Rewrite %s story %d failed: %s", cat, story["id"], e)
+                result = None
+            if result is not None:
+                generated[cat] += 1
+                break
+        else:
+            logger.error("Giving up %s story %d after %d attempts",
+                         cat, story["id"], max_retries)
+    saved = {"approved": 0, "needs_review": 0}
+    for sid in used:
+        st = (get_story(sid) or {}).get("status")
+        if st in saved:
+            saved[st] += 1
+    return {"attempts": attempts, "generated": generated, "written": written,
             "approved": saved["approved"], "needs_review": saved["needs_review"]}
 
 

@@ -11,6 +11,22 @@ DRAMA_V3_DROP_THRESHOLD = float(os.getenv("DRAMA_V3_DROP_THRESHOLD", "0"))
 DRAMA_V3_MAX_TOKENS = int(os.getenv("DRAMA_V3_MAX_TOKENS", "3000"))
 DRAMA_V3_CRITIC_MAX_TOKENS = int(os.getenv("DRAMA_V3_CRITIC_MAX_TOKENS", "600"))
 
+# --- Weekday category plan + per-story narrative style (part B) ---
+# One switch, default OFF. Off = rotation of narrative styles and style-based
+# script stock exactly as before. On = each upcoming YouTube slot picks the
+# highest-scored written script of that weekday's category, scripts are written
+# per category stock, and each story is told in the style the scorer suggested.
+DRAMA_CATEGORY_PLAN_ENABLED = os.getenv(
+    "DRAMA_CATEGORY_PLAN_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
+# Weekday → category (Vietnam time). Env override, e.g.
+# "mon=tinh_cam,tue=gia_dinh,wed=tra_dua,thu=cong_so,fri=ai_sai,sat=gia_dinh,sun=tinh_cam"
+DRAMA_CATEGORY_WEEKLY_DEFAULT = (
+    "mon=tinh_cam,tue=gia_dinh,wed=tra_dua,thu=cong_so,fri=ai_sai,sat=gia_dinh,sun=tinh_cam")
+DRAMA_CATEGORY_WEEKLY = os.getenv(
+    "DRAMA_CATEGORY_WEEKLY", DRAMA_CATEGORY_WEEKLY_DEFAULT)
+# Written-but-unproduced scripts wanted per scheduled category.
+DRAMA_CATEGORY_STOCK_MIN = int(os.getenv("DRAMA_CATEGORY_STOCK_MIN", "2"))
+
 # --- Drama video-clip background experiment ("drama_bg_video") ---
 # Opt-in, default OFF (current photo behaviour unchanged). When ON, videos
 # alternate by local (Asia/Ho_Chi_Minh) day-of-month: even = "clip" arm (Pexels

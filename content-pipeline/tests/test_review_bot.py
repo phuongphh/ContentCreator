@@ -141,6 +141,45 @@ class TestAutoDispatch(ReviewBotBase):
         self.assertTrue(fyi.call_args.kwargs["include_preview"])
 
 
+class TestAiSundayShortReachesBeMc(ReviewBotBase):
+    """Story 6 phần A (A5): video ngắn Chủ nhật của kênh AI vẫn được gửi cho Bé MC.
+
+    Dựng đúng các video mà lượt chạy Chủ nhật của kênh AI tạo ra (theo lịch sản
+    xuất), rồi phát hành bằng đường thật `auto_dispatch` → `_route_to_channel`;
+    chỉ chặn ở mép ngoài (Telegram, xếp lịch YouTube).
+    """
+
+    def test_sunday_short_sent_to_be_mc_and_long_is_not(self):
+        from datetime import date
+        from publisher.scheduler import PLATFORMS_BY_TYPE, get_today_schedule
+
+        sunday = date(2026, 12, 27)
+        schedule = get_today_schedule(sunday)
+        ids = {}
+        for vtype in schedule["video_types"]:
+            # Cùng các trường main._create_video ghi cho track AI.
+            ids[vtype] = db.insert_video(
+                video_type=vtype, script_text="kịch bản AI", youtube_title="AI",
+                scheduled_date=sunday.isoformat(),
+                scheduled_platform=", ".join(PLATFORMS_BY_TYPE[vtype]),
+                track="ai", destination="ai_youtube")
+            db.update_video_status(ids[vtype], "ready")
+        self.assertEqual(sorted(ids), ["long", "short"])
+
+        with patch("notifier.telegram_bot.send_tiktok_manual",
+                   return_value=True) as be_mc, \
+             patch("scheduler.post_scheduler.schedule_video",
+                   return_value={"scheduled_at": "x"}) as youtube, \
+             patch.object(rb, "_send_dispatch_fyi"):
+            for vid in ids.values():
+                self.assertTrue(rb.auto_dispatch(vid))
+
+        be_mc.assert_called_once_with(ids["short"])
+        self.assertEqual(sorted(c.args for c in youtube.call_args_list),
+                         sorted([(ids["short"], "ai_youtube"),
+                                 (ids["long"], "ai_youtube")]))
+
+
 class TestSendDispatchFyi(ReviewBotBase):
     def test_text_only_when_no_preview(self):
         with patch("notifier.telegram_bot._send_text") as send_text, \
