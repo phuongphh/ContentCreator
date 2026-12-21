@@ -5,12 +5,12 @@ Scheduler — Xác định loại video cần tạo theo ngày trong tuần.
 
 Lịch nội dung (áp dụng cho CẢ 2 kênh AI Hôm Nay + Chuyện Đời):
 - Thứ 2..7 (Mon–Sat): Video NGẮN (60-90s) → YouTube Shorts + TikTok
-- Chủ nhật (Sun):     Video DÀI (5-10 phút) → YouTube
+- Chủ nhật (Sun):     Video NGẮN + Video DÀI (5-10 phút, chỉ kênh AI)
 Không còn ngày nghỉ (chạy đủ 7 ngày).
 
 Đây là lịch SẢN XUẤT (pipeline tạo video loại gì mỗi ngày). Giờ ĐĂNG cụ thể do
-scheduler/post_scheduler.py CADENCE quyết định (short → slot Mon–Sat, long →
-slot Sun) — hai file cùng mô hình "short T2–T7, long CN" nên nhất quán.
+scheduler/post_scheduler.py CADENCE quyết định (short → 12:00 mỗi ngày, long →
+slot Sun 20:00 của kênh AI).
 """
 
 import logging
@@ -30,7 +30,17 @@ SCHEDULE = {
     3: {"video_type": "short", "platforms": ["youtube_shorts", "tiktok"]},  # Thursday
     4: {"video_type": "short", "platforms": ["youtube_shorts", "tiktok"]},  # Friday
     5: {"video_type": "short", "platforms": ["youtube_shorts", "tiktok"]},  # Saturday
-    6: {"video_type": "long",  "platforms": ["youtube"]},                   # Sunday
+    # Sunday: the morning run makes BOTH a short and the long video (AI track).
+    # "video_type" stays the primary (long) for legacy readers; "video_types"
+    # lists everything to produce. Drama has no long video (see drama pipeline).
+    6: {"video_type": "long",  "video_types": ["short", "long"],
+        "platforms": ["youtube", "youtube_shorts", "tiktok"]},                # Sunday
+}
+
+# Platforms each video type goes to.
+PLATFORMS_BY_TYPE = {
+    "short": ["youtube_shorts", "tiktok"],
+    "long": ["youtube"],
 }
 
 
@@ -53,6 +63,7 @@ def get_today_schedule(target_date: date = None) -> dict | None:
 
     result = {
         "video_type": entry["video_type"],
+        "video_types": list(entry.get("video_types") or [entry["video_type"]]),
         "platforms": entry["platforms"],
         "scheduled_date": target_date.isoformat(),
     }

@@ -112,10 +112,28 @@ class TestScheduleVideo(SchedulerBase):
             ps.schedule_video(vid, "nonexistent_channel")
 
     def test_long_video_weekly_cadence(self):
-        vid = _make_video(video_type="long")
+        vid = _make_video(video_type="long", track="ai", destination="ai_youtube")
         now = datetime(2026, 7, 7, 9, 0)  # thứ 3
-        post = ps.schedule_video(vid, "drama_youtube", now=now)
+        post = ps.schedule_video(vid, "ai_youtube", now=now)
         self.assertEqual(post["scheduled_at"], "2026-07-12 20:00:00")  # CN 20:00
+
+    def test_sunday_short_slot_at_noon_both_channels(self):
+        now = datetime(2026, 7, 12, 9, 0)  # Chủ nhật 12/07/2026
+        self.assertEqual(now.weekday(), 6)
+        for channel, track in (("drama_youtube", "drama"), ("ai_youtube", "ai")):
+            with self.subTest(channel=channel):
+                vid = _make_video(track=track, destination=channel)
+                post = ps.schedule_video(vid, channel, now=now)
+                self.assertEqual(post["scheduled_at"], "2026-07-12 12:00:00")
+
+    def test_ai_sunday_has_short_noon_and_long_evening(self):
+        now = datetime(2026, 7, 12, 9, 0)
+        short = _make_video(track="ai", destination="ai_youtube")
+        long_ = _make_video(video_type="long", track="ai", destination="ai_youtube")
+        self.assertEqual(ps.schedule_video(short, "ai_youtube", now=now)["scheduled_at"],
+                         "2026-07-12 12:00:00")
+        self.assertEqual(ps.schedule_video(long_, "ai_youtube", now=now)["scheduled_at"],
+                         "2026-07-12 20:00:00")
 
 
 class TestRunTick(SchedulerBase):
@@ -407,17 +425,17 @@ class TestQueueCapacity(SchedulerBase):
 
     def test_empty_queue_capacity_equals_free_slots_in_window(self):
         now = datetime(2026, 7, 7, 9, 0)  # thứ 3
-        # Trần 7 ngày, cadence short = mon-sat 12:00 → nghỉ Chủ nhật (12/07).
+        # Trần 7 ngày, cadence short = 12:00 mỗi ngày (kể cả Chủ nhật) → 7 suất.
         with patch.object(ps.config, "QUEUE_TARGET_DAYS_DRAMA", 7):
             cap = ps.queue_capacity("drama_youtube", now=now)
-        self.assertEqual(cap, 6)
+        self.assertEqual(cap, 7)
 
     def test_capacity_drops_as_queue_fills(self):
         now = datetime(2026, 7, 7, 9, 0)
         for _ in range(3):
             ps.schedule_video(_make_video(), "drama_youtube", now=now)
         with patch.object(ps.config, "QUEUE_TARGET_DAYS_DRAMA", 7):
-            self.assertEqual(ps.queue_capacity("drama_youtube", now=now), 3)
+            self.assertEqual(ps.queue_capacity("drama_youtube", now=now), 4)
 
     def test_capacity_zero_when_queue_full(self):
         now = datetime(2026, 7, 7, 9, 0)

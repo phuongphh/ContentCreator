@@ -323,6 +323,8 @@ def render_approved_stories(limit: int | None = None,
     limit = _render_budget(limit)
     if limit <= 0:
         return []
+    if config_drama.DRAMA_CATEGORY_PLAN_ENABLED:
+        return _render_by_category(limit, summary)
     # Search the approved backlog for the due format. A recent-only slice can
     # miss dialogue whenever fresh narrative drafts arrive every day.
     candidates = [
@@ -359,6 +361,57 @@ def render_approved_stories(limit: int | None = None,
             created.append(video_id)
             if matched:
                 set_int(RENDER_CYCLE_KEY, (position + 1) % len(RENDER_CYCLE))
+    logger.info("Rendered %d drama video(s): %s", len(created), created)
+    return created
+
+
+def _upcoming_post_days(count: int) -> list[datetime]:
+    """Next `count` free YouTube short slots of the drama channel (existing cadence)."""
+    from scheduler.post_scheduler import CADENCE, free_slots
+    specs = CADENCE[("drama_youtube", "drama", "short")]
+    now = _bg_now().replace(tzinfo=None)
+    return free_slots(DRAMA_DESTINATION, specs, now, days=max(30, count * 2))[:count]
+
+
+def _render_by_category(limit: int, summary: dict | None) -> list[int]:
+    """Part B render: each video takes the top script of its slot's weekday category.
+
+    Missing category → top script overall (never skip) + a report line.
+    """
+    from processors import drama_categories as cats
+    candidates = list(get_ranked("approved", "drama"))  # best score first
+    try:
+        slot_days = _upcoming_post_days(limit)
+    except Exception as e:  # noqa: BLE001 - planning must never stop rendering
+        logger.warning("Không tính được ngày đăng kế tiếp (%s) — chọn truyện điểm cao nhất", e)
+        slot_days = []
+    created: list[int] = []
+    attempts_left = limit * 3
+    while candidates and len(created) < limit and attempts_left:
+        slot = slot_days[len(created)] if len(created) < len(slot_days) else None
+        story = None
+        if slot is not None:
+            cat = cats.category_for_date(slot)
+            story = cats.pick_for_category(candidates, cat)
+            if story is None:
+                note = (f"thiếu truyện chuyên mục {cats.category_label(cat)} "
+                        f"cho ngày {cats.day_label(slot)}")
+                logger.warning(note)
+                if summary is not None:
+                    summary.setdefault("category_notes", []).append(note)
+        if story is None:
+            story = candidates[0]
+        candidates.remove(story)
+        existing = [v for v in get_videos_by_story(story["id"])
+                    if v.get("status") not in ("failed", "rejected")]
+        if existing:
+            logger.info("Story %d already has video %s — skipping (resume guard)",
+                        story["id"], [v["id"] for v in existing])
+            continue
+        attempts_left -= 1
+        video_id = _render_story(story)
+        if video_id:
+            created.append(video_id)
     logger.info("Rendered %d drama video(s): %s", len(created), created)
     return created
 
@@ -409,11 +462,19 @@ def _render_story(story: dict) -> int | None:
     hashtags = " ".join(f"#{str(t).strip().lstrip('#').replace(' ', '')}"
                         for t in tags if str(t).strip())
 
+    description = rewrite.get("hook", "") or title
+    if config_drama.DRAMA_CATEGORY_PLAN_ENABLED:
+        from processors.drama_categories import category_hashtag
+        cat_tag = category_hashtag(story.get("category"))
+        if cat_tag:
+            description = f"{description}\n\n{cat_tag}"
+            hashtags = f"{hashtags} {cat_tag}".strip()
+
     video_id = insert_video(
         video_type="short",
         script_text=narration,
         youtube_title=title,
-        youtube_description=(rewrite.get("hook", "") or title),
+        youtube_description=description,
         tiktok_caption=title,
         tiktok_hashtags=hashtags,
         track="drama",
@@ -640,8 +701,12 @@ def run_daily(steps: list[str] | None = None, limit: int | None = None) -> dict:
     _inventory("inventory_before")
     if "rewrite" in steps:
         try:
-            from processors.drama_rewriter import rewrite_for_stock
-            counts = rewrite_for_stock()
+            if config_drama.DRAMA_CATEGORY_PLAN_ENABLED:
+                from processors.drama_rewriter import rewrite_for_category_stock
+                counts = rewrite_for_category_stock()
+            else:
+                from processors.drama_rewriter import rewrite_for_stock
+                counts = rewrite_for_stock()
             summary["rewritten"] = counts["approved"]
             summary["rewrite_needs_review"] = counts["needs_review"]
             summary["rewrite_attempts"] = counts["attempts"]
@@ -649,6 +714,16 @@ def run_daily(steps: list[str] | None = None, limit: int | None = None) -> dict:
             logger.error("Rewrite failed: %s", e)
             summary["errors"].append(f"rewrite: {e}")
     _inventory("inventory_after")
+    if config_drama.DRAMA_CATEGORY_PLAN_ENABLED:
+        try:
+            from processors import drama_categories as cats
+            from storage.stories import get_by_status as _by_status
+            stock = cats.stock_by_category(_by_status("approved", limit=None, track="drama"))
+            summary["category_stock"] = {c: stock.get(c, 0)
+                                         for c in cats.scheduled_categories()}
+        except Exception as e:
+            logger.error("Category stock report failed: %s", e)
+            summary["errors"].append(f"category_stock: {e}")
 
     if "render" in steps:
         try:
@@ -684,6 +759,12 @@ def _send_summary_safe(summary: dict) -> None:
             lines.append(f"✍️ Việt hoá hợp lệ: {summary['rewritten']} story")
             if summary.get("rewrite_needs_review"):
                 lines.append(f"🔎 Việt hoá cần xem lại: {summary['rewrite_needs_review']} story")
+        if summary.get("category_stock"):
+            from processors.drama_categories import category_label
+            lines.append("📚 Kho kịch bản: " + ", ".join(
+                f"{category_label(c)} {n}" for c, n in summary["category_stock"].items()))
+        for note in summary.get("category_notes", []):
+            lines.append(f"⚠️ {note}")
         if "rendered" in summary:
             n = len(summary["rendered"])
             lines.append(f"🎬 Render: {n} video" +

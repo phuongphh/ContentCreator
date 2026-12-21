@@ -33,7 +33,15 @@ class TestGetTodaySchedule(unittest.TestCase):
     def test_sunday_is_long(self):
         s = get_today_schedule(SUN)
         self.assertEqual(s["video_type"], "long")
-        self.assertEqual(s["platforms"], ["youtube"])
+        self.assertIn("youtube", s["platforms"])
+
+    def test_sunday_makes_both_short_and_long(self):
+        s = get_today_schedule(SUN)
+        self.assertEqual(sorted(s["video_types"]), ["long", "short"])
+        self.assertIn("tiktok", s["platforms"])
+
+    def test_weekday_has_only_short(self):
+        self.assertEqual(get_today_schedule(MON)["video_types"], ["short"])
 
     def test_weekday_pattern_short_mon_to_sat(self):
         for d in (MON, TUE, WED, THU, FRI, SAT):

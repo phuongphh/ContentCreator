@@ -246,8 +246,7 @@ def run_pipeline(force_video: str | None = None):
         # Manual override — bypass schedule, use today's date
         from datetime import date as _date
         video_type = force_video  # "long" or "short"
-        platforms = (["youtube"] if video_type == "long"
-                     else ["youtube_shorts", "tiktok"])
+        video_types = [video_type]
         date_str = _date.today().isoformat()
         logger.info("Force-video mode: creating %s video for %s", video_type, date_str)
     else:
@@ -257,22 +256,24 @@ def run_pipeline(force_video: str | None = None):
             send_pipeline_summary(0, 0, errors)
             logger.info("=== Pipeline completed (day off) ===")
             return
-        video_type = schedule["video_type"]
-        platforms = schedule["platforms"]
+        video_types = schedule.get("video_types") or [schedule["video_type"]]
         date_str = schedule["scheduled_date"]
 
-    if video_type == "long":
-        vid_id = _create_video(narrative, "long", date_str, ", ".join(platforms))
-        if vid_id:
-            long_count = 1
+    from publisher.scheduler import PLATFORMS_BY_TYPE
+    # Short first so a failure of the long video never blocks the daily short.
+    for vtype in sorted(video_types, key=lambda t: 0 if t == "short" else 1):
+        platforms = PLATFORMS_BY_TYPE.get(vtype, ["youtube"])
+        vid_id = _create_video(narrative, vtype, date_str, ", ".join(platforms))
+        if vtype == "long":
+            if vid_id:
+                long_count += 1
+            else:
+                errors.append("Long video creation failed")
         else:
-            errors.append("Long video creation failed")
-    else:
-        vid_id = _create_video(narrative, "short", date_str, ", ".join(platforms))
-        if vid_id:
-            short_count = 1
-        else:
-            errors.append("Short video creation failed")
+            if vid_id:
+                short_count += 1
+            else:
+                errors.append("Short video creation failed")
 
     send_pipeline_summary(long_count, short_count, errors)
     logger.info("=== Pipeline completed ===")

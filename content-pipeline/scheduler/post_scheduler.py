@@ -39,15 +39,15 @@ from storage.database import get_video, update_video_status, update_video_publis
 logger = logging.getLogger(__name__)
 
 # (channel_key, track, video_type) → danh sách slot spec.
-# Lịch phát sóng thống nhất cả 2 kênh: short đăng Thứ 2–7, long đăng Chủ nhật
-# (khớp publisher/scheduler.py — lịch sản xuất). TikTok KHÔNG có mặt ở đây: từ
+# Lịch phát sóng: short đăng MỖI NGÀY 12:00 (kể cả Chủ nhật), long của kênh AI
+# đăng Chủ nhật 20:00 (khớp publisher/scheduler.py — lịch sản xuất). TikTok KHÔNG có mặt ở đây: từ
 # yêu cầu mới, TikTok đi theo mô hình gửi video qua Telegram (kênh Bé MC) cho
 # user tự upload — không auto-schedule/auto-upload (xem review_bot._route_to_channel).
 CADENCE: dict[tuple[str, str, str], list[str]] = {
-    ("ai_youtube", "ai", "short"):       ["mon-sat 12:00"],
+    ("ai_youtube", "ai", "short"):       ["12:00"],
     ("ai_youtube", "ai", "long"):        ["sun 20:00"],
-    ("drama_youtube", "drama", "short"): ["mon-sat 12:00"],
-    ("drama_youtube", "drama", "long"):  ["sun 20:00"],
+    ("drama_youtube", "drama", "short"): ["12:00"],
+    # Drama không có video dài — Chủ nhật chỉ có video ngắn.
 }
 # Combo ngoài CADENCE vẫn được xếp lịch thay vì rơi rụng im lặng.
 DEFAULT_SLOTS = ["12:00"]
@@ -158,7 +158,7 @@ def queue_capacity(channel_key: str, track: str = "drama",
 
     Đếm slot cadence còn trống trong cửa sổ `days` (mặc định
     `config.queue_target_days(channel_key)`) — tự tôn trọng lịch thật của kênh
-    (drama short nghỉ Chủ nhật ⇒ 6 slot/tuần chứ không phải 7), nên caller chỉ
+    (drama short đăng cả 7 ngày ⇒ 7 slot/tuần), nên caller chỉ
     cần biết "còn chỗ cho mấy video", không phải tự tính lịch.
 
     0 = queue đã đầy tới trần → bước render nên DỪNG thay vì đẻ thêm video
