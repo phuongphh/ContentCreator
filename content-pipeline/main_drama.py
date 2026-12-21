@@ -382,15 +382,17 @@ def _render_by_category(limit: int, summary: dict | None) -> list[int]:
     """
     from processors import drama_categories as cats
     candidates = list(get_ranked("approved", "drama"))  # best score first
-    try:
-        slot_days = _upcoming_post_days(limit)
-    except Exception as e:  # noqa: BLE001 - planning must never stop rendering
-        logger.warning("Không tính được ngày đăng kế tiếp (%s) — chọn truyện điểm cao nhất", e)
-        slot_days = []
     created: list[int] = []
     attempts_left = limit * 3
     while candidates and len(created) < limit and attempts_left:
-        slot = slot_days[len(created)] if len(created) < len(slot_days) else None
+        # Re-read the real queue each time: the next free slot only advances
+        # when the previous video was actually scheduled (dispatch can fail).
+        try:
+            slot_days = _upcoming_post_days(1)
+        except Exception as e:  # noqa: BLE001 - planning must never stop rendering
+            logger.warning("Không tính được ngày đăng kế tiếp (%s) — chọn truyện điểm cao nhất", e)
+            slot_days = []
+        slot = slot_days[0] if slot_days else None
         story = None
         if slot is not None:
             cat = cats.category_for_date(slot)

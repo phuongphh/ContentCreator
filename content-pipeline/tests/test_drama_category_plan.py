@@ -120,6 +120,24 @@ class TestRenderSelection(CategoryBase):
         self.assertTrue(any("thiếu truyện chuyên mục trả đũa" in n
                             for n in summary["category_notes"]))
 
+    def test_slot_not_advanced_when_video_not_scheduled(self):
+        """Queue state decides the slot: an unscheduled video leaves it free."""
+        self.story("tra_dua", 90, "approved", True)
+        self.story("tra_dua", 80, "approved", True)
+        calls = []
+
+        def fake_slots(count):
+            calls.append(count)
+            return [datetime(WED.year, WED.month, WED.day, 12)]
+
+        with patch.object(main_drama, "_render_budget", side_effect=lambda l: l), \
+             patch.object(main_drama, "_dispatch_stuck_videos"), \
+             patch.object(main_drama, "_reschedule_unqueued_videos"), \
+             patch.object(main_drama, "_upcoming_post_days", side_effect=fake_slots), \
+             patch.object(main_drama, "_render_story", return_value=1):
+            main_drama.render_approved_stories(limit=2, summary={})
+        self.assertEqual(calls, [1, 1])
+
     def test_sunday_uses_sunday_category(self):
         self.story("gia_dinh", 99, "approved", True)
         want = self.story("tinh_cam", 50, "approved", True)
