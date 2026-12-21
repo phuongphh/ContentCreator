@@ -530,7 +530,27 @@ def _missing_parts(story: dict) -> list[int] | None:
     done = _done_parts(story["id"])
     if done is None:
         return []
-    return [i for i in range(1, total + 1) if i not in done]
+    missing = [i for i in range(1, total + 1) if i not in done]
+    # A part stuck at 'draft' (crashed render) is not finished: parts after it wait
+    # until it is resolved, so later parts never publish ahead of it.
+    drafts = {int(m.group(1)) for v in get_videos_by_story(story["id"])
+              if v.get("status") == "draft"
+              for m in [PART_TITLE_RE.search(v.get("youtube_title") or "")] if m}
+    if drafts:
+        first_draft = min(drafts)
+        missing = [i for i in missing if i < first_draft]
+    return missing
+
+
+def _part_scheduled(video_id: int) -> bool:
+    """True when the video has an active schedule on its destination channel."""
+    from storage.database import get_video
+    from storage.scheduled_posts import find_active
+    video = get_video(video_id) or {}
+    destination = video.get("destination")
+    if not destination:
+        return True
+    return find_active(video_id, destination) is not None
 
 
 def _is_continuation(story: dict) -> bool:
@@ -768,6 +788,10 @@ def _render_story(story: dict, part: tuple[int, int] | None = None) -> int | Non
     # _dispatch_stuck_videos() tự thử lại lần chạy render sau.
     from notifier.review_bot import auto_dispatch
     _LAST_DISPATCH_OK[0] = bool(auto_dispatch(video_id))
+    if (_LAST_DISPATCH_OK[0] and part is not None and part[0] < part[1]
+            and not _part_scheduled(video_id)):
+        # auto_dispatch reports success even when no YouTube slot was found.
+        _LAST_DISPATCH_OK[0] = False
     if not _LAST_DISPATCH_OK[0]:
         logger.error("Could not auto-dispatch video %d — video stays 'ready'; "
                      "_dispatch_stuck_videos() sẽ tự thử lại ở lần chạy render sau",

@@ -121,6 +121,22 @@ class TestWriteMultipart(MultipartBase):
         # The critic ran on each part.
         self.assertEqual(calls.count("drama_critic_v3"), 2 * calls.count("drama_writer_v3_multipart"))
 
+    def test_critic_prompt_carries_part_aware_rules(self):
+        prompts = []
+
+        def fake(prompt, model, max_tokens, label, story_id):
+            if label == "drama_critic_v3":
+                prompts.append(prompt)
+                return CRITIC
+            return _draft(2)
+
+        with patch.object(w3, "_call_model", side_effect=fake):
+            w3.write_story_multipart(_story(parts=2), 2)
+        self.assertIn("PHẦN 1/2", prompts[0])
+        self.assertIn("KHÔNG có câu hỏi", prompts[0])
+        self.assertIn("PHẦN 2/2", prompts[1])
+        self.assertIn("Phần cuối PHẢI có câu hỏi", prompts[1])
+
     def test_three_suggested_two_returned_is_failure(self):
         (status, result), _ = self._write(_draft(3, count=2), total=3)
         self.assertEqual(status, "needs_review")

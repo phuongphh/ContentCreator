@@ -74,6 +74,8 @@ class MultipartRenderBase(RenderBase):
             f.write(b"video")
         return output_path
 
+    scheduled = True
+
     def _render_all(self, budget=lambda limit: limit, limit=1):
         def dispatch(video_id):
             self.dispatched.append(video_id)
@@ -85,6 +87,7 @@ class MultipartRenderBase(RenderBase):
              patch("video.drama_composer.compose_drama_video", side_effect=self._fake_compose), \
              patch("video.image_generator.generate_illustration", return_value=None), \
              patch("notifier.review_bot.auto_dispatch", side_effect=dispatch), \
+             patch.object(main_drama, "_part_scheduled", side_effect=lambda vid: self.scheduled), \
              patch.object(main_drama, "_render_budget", side_effect=budget), \
              patch.object(main_drama, "_reschedule_unqueued_videos"), \
              patch.object(main_drama, "_dispatch_stuck_videos"):
@@ -172,6 +175,26 @@ class TestMultipartRender(MultipartRenderBase):
         self.assertEqual(db.get_video(created[0])["story_id"], single_id)
         self.assertEqual(self._story_videos(multi["id"]), [])
         self.assertEqual(get_story(multi["id"])["status"], "approved")
+
+    def test_unscheduled_part_blocks_next_part(self):
+        story = self._make_story(rewritten=_rewrite(2))
+        self.scheduled = False
+        first_run = self._render_all()
+        self.assertEqual(len(first_run), 1)
+        self.assertEqual(self.dispatched, first_run)
+
+    def test_draft_part_blocks_later_parts(self):
+        story = self._make_story(rewritten=_rewrite(2))
+        created = self._render_all()
+        db.update_video_status(created[0], "draft")
+        from storage.stories import update_status
+        update_status(story["id"], "approved")
+        self.assertEqual(main_drama._missing_parts(
+            {"id": story["id"], "rewritten_content": json.dumps(_rewrite(2))}), [])
+        # No later part is rendered while part 1 is an unresolved draft.
+        db.update_video_status(created[1], "failed")
+        self.assertEqual(main_drama._missing_parts(
+            {"id": story["id"], "rewritten_content": json.dumps(_rewrite(2))}), [])
 
     def test_three_parts_need_three_slots(self):
         self._make_story(rewritten=_rewrite(3))

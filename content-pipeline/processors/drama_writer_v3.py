@@ -245,11 +245,34 @@ def _normalize_dialogue(draft, fmt, beats, openings, q, question) -> dict:
     })
 
 
-def critique(result: dict, story_id=None) -> tuple[dict, int, list]:
-    """One cheap critic call. Returns (scores, best_opening_index, fixes<=3)."""
+def _part_critic_note(part: int, total: int) -> str:
+    """Overrides for the critic's single-video rules, matching _normalize_part()."""
+    lines = ["\n\nLƯU Ý — đây là PHẦN %d/%d của một truyện nhiều phần. "
+             "Các quy tắc sau THAY THẾ mọi yêu cầu trái ngược ở trên:" % (part, total)]
+    if part < total:
+        lines.append("- KHÔNG có câu hỏi chọn phe/mời bình luận; phần này PHẢI kết bằng một "
+                     "câu bỏ lửng. Không trừ điểm vì thiếu câu hỏi.")
+    else:
+        lines.append("- Phần cuối PHẢI có câu hỏi mời bình luận ở cuối.")
+    if part > 1:
+        lines.append("- Câu đầu tiên là một câu tóm tắt phần trước; chỉ có 1 ứng viên mở đầu, "
+                     "không đòi đủ 3. Không trừ điểm vì thiếu ứng viên.")
+    lines.append("- Chấm phần này như một diễn biến trọn vẹn, xem riêng vẫn hiểu.")
+    return "\n".join(lines)
+
+
+def critique(result: dict, story_id=None, part_info: tuple[int, int] | None = None
+             ) -> tuple[dict, int, list]:
+    """One cheap critic call. Returns (scores, best_opening_index, fixes<=3).
+
+    `part_info=(i, N)` makes the critic judge part i of an N-part story by the
+    multi-part contract instead of the single-video one.
+    """
     template = load_prompt("drama", "critic_v3", version="v3")
     prompt = render(template, DRAFT=json.dumps(
         {k: result[k] for k in ("beats", "opening_candidates", "script")}, ensure_ascii=False))
+    if part_info:
+        prompt += _part_critic_note(*part_info)
     reply = _call_model(prompt, config_drama.DRAMA_V3_CRITIC_MODEL,
                         config_drama.DRAMA_V3_CRITIC_MAX_TOKENS, "drama_critic_v3", story_id)
     scores = {}
@@ -259,7 +282,8 @@ def critique(result: dict, story_id=None) -> tuple[dict, int, list]:
             raise ValueError("critic score %r invalid: %r" % (k, v))
         scores[k] = float(v)
     idx = reply.get("best_opening_index", 0)
-    idx = idx if isinstance(idx, int) and 0 <= idx < 3 else 0
+    n_open = len(result.get("opening_candidates") or []) or 3
+    idx = idx if isinstance(idx, int) and 0 <= idx < min(3, n_open) else 0
     raw_fixes = reply.get("fixes")
     fixes = []
     if isinstance(raw_fixes, list):
@@ -568,7 +592,7 @@ def write_story_multipart(story: dict, total: int) -> tuple[str, dict | None]:
             writer_done = True
             part_scores, fixes, picks = [], [], []
             for p in result["parts"]:
-                scores, idx, part_fixes = critique(p, sid)
+                scores, idx, part_fixes = critique(p, sid, (p["part"], total))
                 part_scores.append(scores)
                 picks.append(idx)
                 fixes += ["Phần %d: %s" % (p["part"], f) for f in part_fixes]
