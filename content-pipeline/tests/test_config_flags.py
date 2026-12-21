@@ -9,7 +9,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import config
+import sitecustomize  # noqa: E402  (same hook; explicit when PYTHONPATH is unset)
+
+sitecustomize._disable_dotenv()
+
+import config  # noqa: E402
 
 
 def _reload_config_ignoring_dotenv():

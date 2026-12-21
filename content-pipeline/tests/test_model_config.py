@@ -8,7 +8,11 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import config
+import sitecustomize  # noqa: E402  (same hook; explicit when PYTHONPATH is unset)
+
+sitecustomize._disable_dotenv()
+
+import config  # noqa: E402
 
 _KEYS = ("HAIKU_MODEL", "SONNET_MODEL", "OPUS_MODEL")
 
