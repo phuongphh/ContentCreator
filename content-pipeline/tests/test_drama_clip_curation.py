@@ -393,6 +393,9 @@ class TestHaikuScorer(unittest.TestCase):
         self.assertAlmostEqual(captured["init"]["timeout"], 12.0, delta=1.0)
         self.assertAlmostEqual(cost, cost_usd(config.HAIKU_MODEL, 1000, 200))
         self.assertEqual(text, '{"clips": []}')
+        # Real verdicts run ~100-110 tokens per clip; a tighter ceiling cut 8 of
+        # 10 live replies mid-JSON and left those scenes without a clip.
+        self.assertGreaterEqual(req["max_tokens"], 2 * 250)
 
 
     def test_clip_without_stills_is_not_shown_and_no_stills_means_error(self):
