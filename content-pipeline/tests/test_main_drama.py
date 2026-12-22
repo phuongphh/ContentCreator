@@ -454,7 +454,6 @@ class TestRenderHappyPath(RenderBase):
              patch("video.subtitle_generator.generate_srt", side_effect=fake_srt), \
              patch("video.drama_composer.compose_drama_video",
                    side_effect=fake_compose) as compose, \
-             patch("video.image_generator.generate_illustration", return_value=None), \
              patch("notifier.review_bot.auto_dispatch", return_value=True) as dispatch:
             video_id = main_drama._render_story(story)
 

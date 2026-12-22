@@ -85,7 +85,6 @@ class MultipartRenderBase(RenderBase):
              patch("video.tts_client.get_audio_duration", return_value=60.0), \
              patch("video.subtitle_generator.generate_srt", side_effect=self._fake_srt), \
              patch("video.drama_composer.compose_drama_video", side_effect=self._fake_compose), \
-             patch("video.image_generator.generate_illustration", return_value=None), \
              patch("notifier.review_bot.auto_dispatch", side_effect=dispatch), \
              patch.object(main_drama, "_part_scheduled", side_effect=lambda vid: self.scheduled), \
              patch.object(main_drama, "_render_budget", side_effect=budget), \
@@ -237,7 +236,6 @@ class TestMultipartRealQueue(MultipartRenderBase):
              patch("video.tts_client.get_audio_duration", return_value=60.0), \
              patch("video.subtitle_generator.generate_srt", side_effect=self._fake_srt), \
              patch("video.drama_composer.compose_drama_video", side_effect=self._fake_compose), \
-             patch("video.image_generator.generate_illustration", return_value=None), \
              patch.object(config_drama, "DRAMA_CATEGORY_PLAN_ENABLED", True), \
              patch.object(config_drama, "DRAMA_CATEGORY_WEEKLY", ""), \
              patch.object(main_drama, "_render_budget", side_effect=lambda limit: limit), \

@@ -28,9 +28,9 @@ class ProductionDataDirTests(unittest.TestCase):
             from pathlib import Path
             root = Path(os.environ['CONTENT_DATA_DIR']); root.mkdir()
             import config
-            import video.pexels_downloader as pex, video.image_generator as img
+            import video.pexels_downloader as pex
             moved = (config.VIDEO_OUTPUT_DIR, config.TIKTOK_QUEUE_DIR, config.HF_CSV_CACHE_DIR,
-                     pex.CACHE_DIR, pex.PHOTO_CACHE_DIR, img.CACHE_DIR)
+                     pex.CACHE_DIR, pex.PHOTO_CACHE_DIR)
             for path in moved:
                 assert Path(path).is_relative_to(root), path
             assert len(set(moved)) == len(moved)

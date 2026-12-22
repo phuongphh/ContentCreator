@@ -93,7 +93,7 @@
 #### `[feat]` AI image generator client
 - **Labels:** `phase-4` `creative` `feat`
 - **Estimate:** M
-- **Mô tả:** Wrap Replicate/Ideogram API. Input: thumbnail_prompt từ rewriter. Output: 3 ảnh khác góc + cache theo hash.
+- **Mô tả:** (Đã bỏ 21/12/2026 — không còn dùng API ảnh AI; ảnh nền lấy từ Pexels.)
 - **Acceptance:**
   - [ ] Cost <$0.15 cho 3 ảnh
   - [ ] Cache hit rate >50% sau 1 tuần

@@ -1,5 +1,8 @@
 .DS_Store
 
+# Backups of real config (any directory, any suffix); samples stay tracked.
+.env.bak*
+
 # Python bytecode must never be tracked (any directory).
 __pycache__/
 *.pyc

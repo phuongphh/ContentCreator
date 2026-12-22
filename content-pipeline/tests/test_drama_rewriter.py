@@ -665,7 +665,6 @@ class TestNarrativeRotation(RewriterTestBase):
              patch("video.tts_client.text_to_speech", side_effect=synth) as tts, \
              patch("video.drama_composer.compose_drama_video", side_effect=compose) as renderer, \
              patch("video.drama_composer.render_lower_third", wraps=render_lower_third) as labels, \
-             patch("video.image_generator.generate_illustration", return_value=None), \
              patch("notifier.review_bot.auto_dispatch", return_value=True):
             video = db.get_video(_render_story(stories.get_story(sid)))
             # Issue #184: hook opens and commentary/CTA closes in the narrator

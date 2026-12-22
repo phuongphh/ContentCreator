@@ -4,16 +4,12 @@ from __future__ import annotations
 Media asset API key health — follow-up cho issue #94 (giám sát credential).
 
 token_health.py lo OAuth token của kênh YouTube; module này lo các **API key
-TĨNH** của nhà cung cấp asset video mà pipeline phụ thuộc:
+TĨNH** của nhà cung cấp asset video mà pipeline phụ thuộc (chỉ Pexels):
 
 - **Pexels** (`PEXELS_API_KEY`) — nguồn b-roll nền cho CẢ hai track. Key hỏng/
   hết hạn không làm crash (pexels_downloader fallback về clip cache) nhưng **âm
   thầm** khiến mọi video mới dùng lại nền cũ → chất lượng tụt mà không ai biết
   (đúng loại "hỏng im lặng" mà #94 muốn chặn).
-- **Replicate** (`REPLICATE_API_TOKEN`) — minh hoạ AI cho track Drama. TUỲ CHỌN:
-  không cấu hình thì composer fallback gradient (image_generator trả None), nên
-  key RỖNG = tính năng tắt hợp lệ → KHÔNG alert; chỉ khi đã đặt key mà key hỏng
-  mới đáng báo.
 
 Khác token YouTube (OAuth refresh) — đây là bearer key tĩnh, nên chỉ cần gọi 1
 request xác thực nhẹ (200 = sống, 401/403 = key hỏng). Vẫn giữ đúng tinh thần
@@ -41,10 +37,9 @@ import config
 
 logger = logging.getLogger(__name__)
 
-# Endpoint xác thực nhẹ nhất của mỗi provider (giữ đồng bộ với module gọi thật:
-# video/pexels_downloader.py và video/image_generator.py).
+# Endpoint xác thực nhẹ nhất của provider (giữ đồng bộ với module gọi thật:
+# video/pexels_downloader.py).
 _PEXELS_PROBE_URL = "https://api.pexels.com/videos/search?query=nature&per_page=1"
-_REPLICATE_ACCOUNT_URL = "https://api.replicate.com/v1/account"
 
 # Mã trạng thái.
 OK = "ok"
@@ -137,19 +132,7 @@ def check_pexels(timeout: int | None = None) -> KeyCheckResult:
     return KeyCheckResult("pexels", code, detail)
 
 
-def check_replicate(timeout: int | None = None) -> KeyCheckResult:
-    """Kiểm tra `REPLICATE_API_TOKEN`. Key rỗng = DISABLED (tuỳ chọn — không alert)."""
-    timeout = config.ASSET_KEY_HEALTH_TIMEOUT if timeout is None else timeout
-    token = getattr(config, "REPLICATE_API_TOKEN", "") or ""
-    if not token:
-        return KeyCheckResult("replicate", DISABLED,
-                              "REPLICATE_API_TOKEN chưa đặt — minh hoạ AI tắt (composer fallback gradient)")
-    code, detail = _probe(_REPLICATE_ACCOUNT_URL,
-                          {"Authorization": f"Bearer {token}"}, timeout)
-    return KeyCheckResult("replicate", code, detail)
-
-
-_CHECKS = {"pexels": check_pexels, "replicate": check_replicate}
+_CHECKS = {"pexels": check_pexels}
 
 
 def check_all(providers: list[str] | None = None,
@@ -183,9 +166,7 @@ def _set_transient_count(provider: str, value: int) -> None:
 def _alert_message(res: KeyCheckResult) -> str | None:
     """Tin nhắn Telegram cho 1 kết quả (None = không alert)."""
     if res.code == BLOCKED:
-        impact = ("video mới sẽ dùng lại nền cache cũ"
-                  if res.provider == "pexels"
-                  else "minh hoạ AI (Drama) sẽ fallback gradient")
+        impact = "video mới sẽ dùng lại nền cache cũ"
         return (f"🔴 Request tới {res.provider} bị Cloudflare CHẶN ({res.detail}). "
                 f"Key KHÔNG sai — đừng thay key. {impact}. "
                 "Kiểm tra HTTP_USER_AGENT trong .env hoặc IP đang bị flag (issue #97).")
@@ -198,10 +179,6 @@ def _alert_message(res: KeyCheckResult) -> str | None:
             return ("🟡 PEXELS_API_KEY chưa cấu hình — video dùng nền cache cũ, "
                     "chất lượng nền giảm. Lấy key miễn phí tại "
                     "https://www.pexels.com/api/ và đặt vào .env.")
-    if res.provider == "replicate" and res.code == INVALID:
-        return ("🔴 REPLICATE_API_TOKEN bị từ chối "
-                f"({res.detail}) — minh hoạ AI (Drama) sẽ fallback gradient. "
-                "Lấy token tại https://replicate.com/account/api-tokens rồi cập nhật .env.")
     return None
 
 

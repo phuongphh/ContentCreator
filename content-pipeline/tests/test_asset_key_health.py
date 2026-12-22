@@ -129,38 +129,16 @@ class TestCheckPexels(unittest.TestCase):
         self.assertEqual(res.code, ah.INVALID)
 
 
-class TestCheckReplicate(unittest.TestCase):
-    def test_empty_token_is_disabled(self):
-        with patch.object(ah.config, "REPLICATE_API_TOKEN", ""):
-            res = ah.check_replicate()
-        self.assertEqual(res.code, ah.DISABLED)
-        self.assertTrue(res.healthy)  # optional feature off is not a failure
-
-    def test_ok_and_uses_bearer_header(self):
-        opener = _ok_urlopen()
-        with patch.object(ah.config, "REPLICATE_API_TOKEN", "r8_tok"), \
-             patch.object(ah.urllib.request, "urlopen", opener):
-            res = ah.check_replicate()
-        self.assertEqual(res.code, ah.OK)
-        req = opener.call_args[0][0]
-        self.assertEqual(req.headers["Authorization"], "Bearer r8_tok")
-
-    def test_invalid_token(self):
-        with patch.object(ah.config, "REPLICATE_API_TOKEN", "r8_bad"), \
-             patch.object(ah.urllib.request, "urlopen",
-                          MagicMock(side_effect=_http_error(401))):
-            res = ah.check_replicate()
-        self.assertEqual(res.code, ah.INVALID)
-
-
 class TestCheckAll(unittest.TestCase):
-    def test_default_checks_both_providers(self):
-        with patch.object(ah, "check_pexels",
-                          return_value=ah.KeyCheckResult("pexels", ah.OK)), \
-             patch.object(ah, "check_replicate",
-                          return_value=ah.KeyCheckResult("replicate", ah.DISABLED)):
+    def test_default_checks_only_pexels(self):
+        opener = _ok_urlopen()
+        with patch.object(ah.config, "PEXELS_API_KEY", "pk_live"), \
+             patch.object(ah.urllib.request, "urlopen", opener):
             results = ah.check_all()
-        self.assertEqual({r.provider for r in results}, {"pexels", "replicate"})
+        self.assertEqual([r.provider for r in results], ["pexels"])
+        self.assertEqual(opener.call_count, 1)
+        self.assertIn("api.pexels.com", opener.call_args[0][0].full_url)
+        self.assertFalse(hasattr(ah, "check_replicate"))
 
 
 class _AlertBase(unittest.TestCase):
@@ -192,19 +170,6 @@ class TestCheckAndAlert(_AlertBase):
              patch("notifier.telegram_bot.send_alert") as alert:
             ah.check_and_alert()
         alert.assert_called_once()
-
-    def test_replicate_disabled_no_alert(self):
-        with patch.object(ah, "check_all", return_value=[self._res("replicate", ah.DISABLED)]), \
-             patch("notifier.telegram_bot.send_alert") as alert:
-            ah.check_and_alert()
-        alert.assert_not_called()
-
-    def test_replicate_invalid_alerts_with_link(self):
-        with patch.object(ah, "check_all", return_value=[self._res("replicate", ah.INVALID)]), \
-             patch("notifier.telegram_bot.send_alert") as alert:
-            ah.check_and_alert()
-        alert.assert_called_once()
-        self.assertIn("replicate.com/account", alert.call_args[0][0])
 
     def test_blocked_alerts_immediately_and_says_key_is_fine(self):
         with patch.object(ah, "check_all", return_value=[self._res("pexels", ah.BLOCKED)]), \

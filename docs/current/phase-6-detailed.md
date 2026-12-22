@@ -107,7 +107,7 @@ Trang chính:
 - Top 10 video tuần này
 - Bottom 5 video (cần phân tích)
 - Format breakdown (retention theo template)
-- Cost tracking (Anthropic + ElevenLabs + Replicate)
+- Cost tracking (Anthropic + ElevenLabs)
 
 **Lựa chọn 2: Notion DB embed** — đẹp hơn nhưng cần auto-sync, phức tạp hơn.
 
