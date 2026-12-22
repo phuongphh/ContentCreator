@@ -121,6 +121,20 @@ class TestWriteMultipart(MultipartBase):
         # The critic ran on each part.
         self.assertEqual(calls.count("drama_critic_v3"), 2 * calls.count("drama_writer_v3_multipart"))
 
+    def test_clip_queries_are_requested_and_kept_per_part(self):
+        draft = _draft(2)
+        draft["parts"][0]["bg_queries"] = {"opening": "rainy window", "turn": "woman face"}
+        draft["parts"][1]["bg_queries"] = {"opening": "hospital corridor"}
+        (status, result), _ = self._write(draft)
+        self.assertEqual(status, "approved")
+        self.assertEqual(result["parts"][0]["bg_queries"], {"opening": "rainy window"})
+        self.assertEqual(result["parts"][1]["bg_queries"], {"opening": "hospital corridor"})
+        self.assertEqual(result["bg_queries"], {"opening": "rainy window"})
+        with patch.object(config_drama, "DRAMA_BG_VIDEO_ENABLED", True):
+            self.assertIn("bg_queries", w3.build_multipart_prompt(_story(), 2))
+        with patch.object(config_drama, "DRAMA_BG_VIDEO_ENABLED", False):
+            self.assertNotIn("bg_queries", w3.build_multipart_prompt(_story(), 2))
+
     def test_critic_prompt_carries_part_aware_rules(self):
         prompts = []
 

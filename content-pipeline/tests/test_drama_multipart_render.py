@@ -202,7 +202,80 @@ class TestMultipartRender(MultipartRenderBase):
         self.assertEqual(len(self._render_all()), 3)
 
 
+class TestMultipartRealQueue(MultipartRenderBase):
+    """Real dispatch and real YouTube queue; only TTS/ffmpeg/Telegram are stubbed."""
+
+    def test_retaliation_parts_take_wednesday_then_thursday_and_be_mc_sees_part(self):
+        from datetime import datetime
+        from notifier import telegram_bot
+        from scheduler.post_scheduler import CADENCE, free_slots
+        from storage import scheduled_posts
+        from storage.stories import insert_story, update_status
+
+        def add(source_id, category, score, rewrite):
+            sid = insert_story("reddit", source_id, "raw " + source_id)
+            update_status(sid, "approved", category=category, quality_score=score,
+                          rewritten_content=json.dumps(rewrite, ensure_ascii=False))
+            return sid
+
+        multi = add("multi", "tra_dua", 82, _rewrite(2))
+        # Higher score, but not Wednesday's category; and Thursday's own category.
+        add("romance", "tinh_cam", 95, {"title": "Tình", "hook": "h", "script": "s", "tags": ["x"]})
+        add("office", "cong_so", 90, {"title": "Sếp", "hook": "h", "script": "s", "tags": ["x"]})
+
+        # Fill the queue so that the next free slot is a Wednesday.
+        slots = free_slots("drama_youtube", CADENCE[("drama_youtube", "drama", "short")],
+                           datetime.now(), days=16)
+        wed = next(i for i, d in enumerate(slots) if d.weekday() == 2)
+        for slot in slots[:wed]:
+            filler = db.insert_video(video_type="short", script_text="x", track="drama")
+            scheduled_posts.insert_post(filler, "drama_youtube",
+                                        slot.strftime("%Y-%m-%d %H:%M:%S"))
+
+        captions = []
+        with patch("video.tts_client.synthesize_for_track", side_effect=self._fake_tts), \
+             patch("video.tts_client.get_audio_duration", return_value=60.0), \
+             patch("video.subtitle_generator.generate_srt", side_effect=self._fake_srt), \
+             patch("video.drama_composer.compose_drama_video", side_effect=self._fake_compose), \
+             patch("video.image_generator.generate_illustration", return_value=None), \
+             patch.object(config_drama, "DRAMA_CATEGORY_PLAN_ENABLED", True), \
+             patch.object(config_drama, "DRAMA_CATEGORY_WEEKLY", ""), \
+             patch.object(main_drama, "_render_budget", side_effect=lambda limit: limit), \
+             patch.object(telegram_bot.config, "TELEGRAM_BOT_TOKEN", "t"), \
+             patch.object(telegram_bot.config, "TELEGRAM_TIKTOK_CHAT_ID", "1"), \
+             patch.object(telegram_bot, "_send_text_chunks", return_value=True), \
+             patch.object(telegram_bot, "_send_text", return_value=True), \
+             patch.object(telegram_bot, "_send_video_file",
+                          side_effect=lambda path, caption, **kw: captions.append(caption) or 1):
+            created = main_drama.render_approved_stories(limit=1)
+
+        self.assertEqual([db.get_video(v)["story_id"] for v in created], [multi, multi])
+        posted = [datetime.fromisoformat(
+            scheduled_posts.find_active(v, "drama_youtube")["scheduled_at"]) for v in created]
+        self.assertEqual([d.weekday() for d in posted], [2, 3])
+        self.assertEqual((posted[1].date() - posted[0].date()).days, 1)
+        self.assertEqual(len(captions), 2)
+        self.assertIn("(Phần 1/2)", captions[0])
+        self.assertIn("(Phần 2/2)", captions[1])
+
+
 class TestPartViewAndMarkers(unittest.TestCase):
+    def test_long_title_keeps_part_marker_within_youtube_limit(self):
+        title = main_drama._part_title("chữ " * 40, 2, 3)
+        self.assertLessEqual(len(title), 100)
+        self.assertTrue(title[:100].endswith("(Phần 2/3)"))
+        self.assertEqual(main_drama._part_title("Chuyện nhà", 1, 2), "Chuyện nhà (Phần 1/2)")
+
+    def test_each_part_uses_its_own_clip_queries(self):
+        rewrite = _rewrite(2)
+        rewrite["bg_queries"] = {"opening": "rainy window"}
+        rewrite["parts"][0]["bg_queries"] = {"opening": "rainy window"}
+        rewrite["parts"][1]["bg_queries"] = {"opening": "hospital corridor"}
+        self.assertEqual(main_drama._part_view(rewrite, 2, 2)["bg_queries"],
+                         {"opening": "hospital corridor"})
+        del rewrite["parts"][1]["bg_queries"]
+        self.assertIsNone(main_drama._part_view(rewrite, 2, 2)["bg_queries"])
+
     def test_part_titles_are_parsed_back(self):
         m = main_drama.PART_TITLE_RE.search("Chuyện nhà chồng (Phần 2/3)")
         self.assertEqual((m.group(1), m.group(2)), ("2", "3"))

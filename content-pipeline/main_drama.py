@@ -480,10 +480,24 @@ def _render_by_category(limit: int, summary: dict | None,
     return created
 
 
+YOUTUBE_TITLE_MAX = 100  # publisher/youtube_uploader.py cuts titles here
 PART_TITLE_RE = re.compile(r"\(Phần (\d+)/(\d+)\)\s*$")
 # Whether the last _render_story() dispatch (schedule/Telegram) succeeded; the
 # multi-part loop stops on a failed dispatch so parts never queue out of order.
 _LAST_DISPATCH_OK = [True]
+
+
+def _part_title(title: str, index: int, total: int) -> str:
+    """`title (Phần i/N)`, shortening the base title so the marker always survives.
+
+    The YouTube uploader cuts titles at YOUTUBE_TITLE_MAX characters; without this
+    a long title would be published with the part marker cut off.
+    """
+    suffix = f" (Phần {index}/{total})"
+    room = YOUTUBE_TITLE_MAX - len(suffix)
+    if len(title) > room:
+        title = title[:room - 1].rstrip() + "…"
+    return title + suffix
 
 
 def _multipart_info(story: dict) -> tuple[dict, int] | None:
@@ -567,6 +581,7 @@ def _part_view(rewrite: dict, index: int, total: int) -> dict:
     view["script"] = part["script"]
     view["beats"] = part.get("beats")
     view["opening_candidates"] = part.get("opening_candidates")
+    view["bg_queries"] = part.get("bg_queries")  # each part films its own beats
     view["vn_commentary"] = rewrite.get("vn_commentary") or ""
     view["vn_reactions"] = rewrite.get("vn_reactions") or ""
     view.pop("question", None)
@@ -653,7 +668,7 @@ def _render_story(story: dict, part: tuple[int, int] | None = None) -> int | Non
 
     title = rewrite.get("title", "") or (story.get("title") or "")
     if part is not None:
-        title = f"{title} (Phần {part[0]}/{part[1]})"
+        title = _part_title(title, *part)
     tags = rewrite.get("tags") or []
     hashtags = " ".join(f"#{str(t).strip().lstrip('#').replace(' ', '')}"
                         for t in tags if str(t).strip())

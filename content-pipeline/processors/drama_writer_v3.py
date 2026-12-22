@@ -503,7 +503,7 @@ def _normalize_part(p: dict, index: int, total: int) -> dict:
         part["question"] = {"text": question}
     else:
         part["cliffhanger"] = cliffhanger
-    return part
+    return _with_bg_queries(p, part)
 
 
 def normalize_multipart(draft: dict, total: int) -> dict:
@@ -523,7 +523,7 @@ def normalize_multipart(draft: dict, total: int) -> dict:
     first = parts[0]
     # Top-level fields describe part 1, so a renderer without multi-part support
     # still builds a normal video from it.
-    return {
+    return _with_bg_queries(raw[0], {
         "title": str(draft["title"]),
         "hook": first["hook"],
         "script": first["script"],
@@ -538,14 +538,15 @@ def normalize_multipart(draft: dict, total: int) -> dict:
         "multipart": True,
         "total_parts": total,
         "parts": parts,
-    }
+    })
 
 
 def _multipart_first_draft(result: dict | None) -> str:
     if not result:
         return ""
     payload = [{k: p.get(k) for k in ("part", "recap", "script_body", "cliffhanger",
-                                       "question", "beats", "opening_candidates")
+                                       "question", "beats", "opening_candidates",
+                                       "bg_queries")
                 if p.get(k)} for p in result["parts"]]
     return ("\nĐÂY LÀ BẢN NHÁP ĐẦU TIÊN (toàn bộ các phần):\n%s\n"
             "Hãy SỬA bản nháp này theo các chỉ dẫn bên dưới, GIỮ NGUYÊN mọi phần mà "
@@ -554,7 +555,9 @@ def _multipart_first_draft(result: dict | None) -> str:
 
 def build_multipart_prompt(story: dict, total: int, fix_notes: str = "",
                            first_draft: dict | None = None) -> str:
-    template = load_prompt("drama", "writer_v3_multipart", version="v1")
+    # v2 = v1 + per-part background clip queries (same switch as the single writer).
+    version = "v2" if config_drama.DRAMA_BG_VIDEO_ENABLED else "v1"
+    template = load_prompt("drama", "writer_v3_multipart", version=version)
     return render(
         template,
         PARTS=str(total),
