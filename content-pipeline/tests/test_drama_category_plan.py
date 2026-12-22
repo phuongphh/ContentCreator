@@ -207,7 +207,7 @@ class TestSummaryAndMetadata(CategoryBase):
         self.assertIn("gia đình 0", text)
         self.assertIn("thiếu truyện chuyên mục trả đũa", text)
 
-    def _render_with_category(self, category, bg_day):
+    def _render_with_category(self, category, bg_day, bg_enabled=False, captured=None):
         sid = self.story(category, 80, "approved", True)
         update_status(sid, "approved", rewritten_content=json.dumps({
             "title": "Tiêu đề", "hook": "Móc câu", "script": "Nội dung chính",
@@ -223,12 +223,16 @@ class TestSummaryAndMetadata(CategoryBase):
             return path
 
         def fake_compose(audio, srt, out, **kw):
+            if captured is not None:
+                captured.update(kw)
+                if "bg_report" in kw:  # clip arm: every scene fell back to a photo
+                    kw["bg_report"]["scenes"] = [{"source": "photo"}] * 5
             open(out, "wb").write(b"v")
             return out
 
         when = datetime(2026, 7, bg_day, 12)
         with patch.object(db.config, "VIDEO_OUTPUT_DIR", self.tmp), \
-             patch.object(config_drama, "DRAMA_BG_VIDEO_ENABLED", False), \
+             patch.object(config_drama, "DRAMA_BG_VIDEO_ENABLED", bg_enabled), \
              patch.object(main_drama, "_bg_now", return_value=when), \
              patch("video.tts_client.synthesize_for_track", side_effect=fake_tts), \
              patch("video.tts_client.get_audio_duration", return_value=60.0), \
@@ -246,6 +250,21 @@ class TestSummaryAndMetadata(CategoryBase):
     def test_other_category_has_no_hashtag(self):
         video = self._render_with_category("khac", 8)
         self.assertNotIn("#", video["youtube_description"])
+
+    def test_clip_arm_uses_curation_and_records_report_photo_arm_does_not(self):
+        from processors.drama_clip_curator import load_report
+        clip_kw, photo_kw = {}, {}
+        clip_video = self._render_with_category("khac", 8, True, clip_kw)
+        photo_video = self._render_with_category("khac", 9, True, photo_kw)
+        self.assertTrue(clip_kw["curate_clips"])
+        self.assertEqual(len(clip_kw["scene_queries"]), 5)
+        self.assertEqual(len(clip_kw["scene_contexts"]), 5)
+        rep = load_report(clip_video["video_path"])
+        self.assertEqual((rep["clip_scenes"], rep["scenes_total"]), (0, 5))
+        self.assertEqual(clip_video["experiment_arm"], "clip")  # grouping unchanged
+        self.assertNotIn("curate_clips", photo_kw)
+        self.assertNotIn("scene_queries", photo_kw)
+        self.assertIsNone(load_report(photo_video["video_path"]))
 
     def test_bg_experiment_label_unchanged_with_flag_on_and_off(self):
         self.assertEqual(main_drama.BG_EXPERIMENT_ID, "drama_bg_video")

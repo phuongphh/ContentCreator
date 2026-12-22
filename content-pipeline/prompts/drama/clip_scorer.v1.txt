@@ -1,0 +1,9 @@
+Bạn chọn clip nền cho một cảnh video drama (dọc, 9:16). Xem các ảnh tĩnh lấy ở nhiều thời điểm của từng clip và chấm độ hợp về BỐI CẢNH và KHÔNG KHÍ với nội dung cảnh. Clip tối vẫn chấp nhận nếu hợp cảnh.
+Nội dung cảnh: {{CONTEXT}}
+Cụm tìm: {{QUERIES}}
+Với MỖI clip, trả lời riêng từng câu có/không (true/false):
+- face_visible: có thấy rõ mặt người không?
+- smiling_or_looking_at_camera: có ai cười hoặc nhìn vào máy quay không?
+- mood_conflict: không khí của clip có trái với cảnh không?
+Và score (0-10) cùng reason (một câu ngắn).
+Chỉ trả JSON: {"clips": [{"id": <id>, "score": 0, "face_visible": false, "smiling_or_looking_at_camera": false, "mood_conflict": false, "reason": ""}]}

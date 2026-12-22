@@ -54,16 +54,64 @@ def clean_bg_query(value) -> str | None:
     return " ".join(words)
 
 
-def extract_bg_queries(draft) -> dict[str, str]:
-    """Valid {beat: phrase} pairs from a draft/result's `bg_queries` field."""
+MAX_PHRASES_PER_BEAT = 3
+
+
+def extract_bg_queries(draft) -> dict:
+    """Valid {beat: phrase} pairs from a draft/result's `bg_queries` field.
+
+    A beat value is either one phrase (legacy script) or a list of up to 3
+    distinct phrases; invalid phrases are dropped, an all-invalid beat is omitted.
+    """
     raw = draft.get("bg_queries") if isinstance(draft, dict) else None
     if not isinstance(raw, dict):
         return {}
     out = {}
     for beat in BEAT_KEYS:
-        phrase = clean_bg_query(raw.get(beat))
+        value = raw.get(beat)
+        if isinstance(value, (list, tuple)):
+            phrases = []
+            for item in value:
+                phrase = clean_bg_query(item)
+                if phrase and phrase not in phrases:
+                    phrases.append(phrase)
+            if phrases:
+                out[beat] = phrases[:MAX_PHRASES_PER_BEAT]
+            continue
+        phrase = clean_bg_query(value)
         if phrase:
             out[beat] = phrase
+    return out
+
+
+def _first_phrase(value):
+    if isinstance(value, list):
+        return value[0] if value else None
+    return value
+
+
+def scene_query_sets(scenes: list[dict], bg_queries) -> list[list[str]]:
+    """Per template scene: its 0-3 validated phrases (legacy single phrase -> 1)."""
+    valid = extract_bg_queries({"bg_queries": bg_queries})
+    out = []
+    for s in scenes:
+        value = valid.get(SCENE_TO_BEAT.get(s.get("type")))
+        if value is None:
+            out.append([])
+        else:
+            out.append(list(value) if isinstance(value, list) else [value])
+    return out
+
+
+def scene_contexts(scenes: list[dict], beats) -> list[str]:
+    """Story text of each scene's beat (for the clip-scoring prompt); '' if unknown."""
+    beats = beats if isinstance(beats, dict) else {}
+    out = []
+    for s in scenes:
+        value = beats.get(SCENE_TO_BEAT.get(s.get("type")))
+        if isinstance(value, (list, tuple)):
+            value = " ".join(str(v) for v in value)
+        out.append(str(value).strip() if value else "")
     return out
 
 
@@ -71,4 +119,4 @@ def scene_queries(scenes: list[dict], bg_queries) -> list[str | None]:
     """One validated phrase (or None) per template scene, via its beat."""
     raw = {"bg_queries": bg_queries}
     valid = extract_bg_queries(raw)
-    return [valid.get(SCENE_TO_BEAT.get(s.get("type"))) for s in scenes]
+    return [_first_phrase(valid.get(SCENE_TO_BEAT.get(s.get("type")))) for s in scenes]

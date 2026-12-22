@@ -823,6 +823,110 @@ def find_scene_clip(query: str, used_ids: set, state: dict) -> str | None:
     return None
 
 
+def _spaced(items: list, n: int) -> list:
+    """Up to *n* items spread evenly across *items* (first..last)."""
+    if n <= 0 or not items:
+        return []
+    if len(items) <= n:
+        return list(items)
+    if n == 1:
+        return [items[len(items) // 2]]
+    step = (len(items) - 1) / (n - 1)
+    return [items[round(i * step)] for i in range(n)]
+
+
+def search_scene_candidates(queries: list[str], used_ids: set, state: dict,
+                            limit: int = 12, frames: int = 3) -> list[dict]:
+    """Candidate portrait clips for one scene from up to 3 search phrases.
+
+    Results are interleaved across the phrases (so every phrase contributes),
+    de-duplicated by Pexels id (the same clip found by two phrases counts once),
+    and clips already used in this video are skipped. Each candidate is
+    ``{"id", "name", "duration", "frames": [still urls], "video": raw}``; nothing
+    is downloaded here. Never raises; [] on any provider problem.
+    """
+    queries = [q for q in (queries or []) if q and q.strip()]
+    if not queries or state.get("blocked") or not config.PEXELS_API_KEY:
+        return []
+    remaining = state.get("remaining")
+    per_page = min(80, -(-limit // len(queries)) + 1)
+    lists = []
+    for query in queries:
+        if remaining is not None and remaining() <= 0:
+            break
+        try:
+            if remaining is not None:
+                videos = _search_videos(query, per_page=per_page, orientation="portrait",
+                                        timeout=max(0.1, min(15, remaining())))
+            else:
+                videos = _search_videos(query, per_page=per_page, orientation="portrait")
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Drama clip search failed for '%s': %s", query, e)
+            continue
+        if _last_pexels_error in _FATAL_PEXELS_ERRORS:
+            state["blocked"] = True
+            logger.error("Pexels rejected drama clip search (%s) — photos from now on",
+                         _last_pexels_error)
+            return []
+        lists.append([v for v in (videos or []) if isinstance(v, dict)])
+    seen: set = set()
+    out: list[dict] = []
+    for rank in range(max((len(v) for v in lists), default=0)):
+        for videos in lists:
+            if rank >= len(videos) or len(out) >= limit:
+                continue
+            video = videos[rank]
+            vid = video.get("id")
+            if vid is None or vid in used_ids or vid in seen:
+                continue
+            seen.add(vid)
+            pics = [p.get("picture") for p in (video.get("video_pictures") or [])
+                    if isinstance(p, dict) and p.get("picture")]
+            if not pics and video.get("image"):
+                pics = [video["image"]]
+            try:
+                duration = float(video.get("duration") or 0)
+            except (TypeError, ValueError):
+                duration = 0.0
+            out.append({"id": vid, "name": f"pexels_{vid}_portrait.mp4",
+                        "duration": duration, "frames": _spaced(pics, frames),
+                        "video": video})
+    return out
+
+
+def recent_drama_clip_names() -> set:
+    """Basenames of recently used drama clips (anti-repeat history)."""
+    return set(_load_drama_recent())
+
+
+def download_scene_candidate(cand: dict, state: dict) -> str | None:
+    """Cached-or-downloaded file for a chosen candidate; None on any failure.
+
+    Honours the per-video download ceiling and the shared deadline, and records
+    the clip in the recent-use history only once it is available.
+    """
+    name = cand["name"]
+    path = os.path.join(DRAMA_CLIP_CACHE_DIR, name)
+    remaining = state.get("remaining")
+    if not os.path.exists(path):
+        best = _find_best_file(cand["video"].get("video_files", []), orientation="portrait")
+        if not best or not best.get("link"):
+            return None
+        if state.get("downloads", 0) >= state.get(
+                "max_downloads", config_drama.DRAMA_BG_VIDEO_MAX_DOWNLOADS):
+            return None
+        if remaining is not None and remaining() <= 0:
+            return None
+        os.makedirs(DRAMA_CLIP_CACHE_DIR, exist_ok=True)
+        state["downloads"] = state.get("downloads", 0) + 1
+        ok = (_download_file(best["link"], path, remaining=remaining)
+              if remaining is not None else _download_file(best["link"], path))
+        if not ok:
+            return None
+    _record_drama_used(name, config.BG_RECENT_WINDOW)
+    return path
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     if not config.PEXELS_API_KEY:

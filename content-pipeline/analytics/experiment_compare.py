@@ -104,6 +104,12 @@ def compare_arms(experiment_id: str, metric: str = "views",
             len(v) >= RECOMMENDED_MIN_SAMPLES for v in arms.values()),
     }
 
+    try:
+        result["clip_usage"] = clip_usage_summary(experiment_id)
+    except Exception as e:  # noqa: BLE001 - the extra report must not break the compare
+        logger.warning("clip usage summary failed: %s", e)
+        result["clip_usage"] = None
+
     if not arms:
         result["note"] = "Chưa có video nào có số liệu cho thí nghiệm này."
         return result
@@ -133,12 +139,45 @@ def compare_arms(experiment_id: str, metric: str = "views",
     return result
 
 
+def clip_usage_summary(experiment_id: str) -> dict | None:
+    """Với thí nghiệm drama_bg_video: video xếp nhóm "clip" THỰC SỰ dùng clip
+    hay chỉ ra toàn ảnh (do fallback). Đọc báo cáo cạnh video; None nếu không
+    phải thí nghiệm này hoặc chưa có video nhóm clip."""
+    if experiment_id != "drama_bg_video":
+        return None
+    from processors.drama_clip_curator import load_report
+    out = {"assigned_clip": 0, "with_clips": 0, "all_photo": 0, "unknown": 0,
+           "clip_scenes": 0, "scenes": 0}
+    for v in get_videos_by_experiment(experiment_id):
+        if v.get("experiment_arm") != "clip":
+            continue
+        out["assigned_clip"] += 1
+        rep = load_report(v.get("video_path"))
+        if not rep or "scenes_total" not in rep:
+            out["unknown"] += 1
+            continue
+        out["clip_scenes"] += int(rep.get("clip_scenes") or 0)
+        out["scenes"] += int(rep.get("scenes_total") or 0)
+        if rep.get("clip_scenes"):
+            out["with_clips"] += 1
+        else:
+            out["all_photo"] += 1
+    return out if out["assigned_clip"] else None
+
+
 def format_comparison(result: dict) -> str:
     """Render kết quả compare_arms thành text ngắn (Telegram / CLI)."""
     lines = [f"🧪 {result['experiment_id']} — metric: {result['metric']}"]
     for arm, s in sorted(result["arms"].items()):
         m = f"{s['mean']:.1f}" if s["mean"] is not None else "—"
         lines.append(f"  Arm {arm}: n={s['n']}, mean={m}")
+    usage = result.get("clip_usage")
+    if usage:
+        lines.append(
+            f"  Nhóm clip thực tế: {usage['with_clips']}/{usage['assigned_clip']} video "
+            f"có clip ({usage['clip_scenes']}/{usage['scenes']} cảnh), "
+            f"{usage['all_photo']} video xếp nhóm clip nhưng ra toàn ảnh, "
+            f"{usage['unknown']} chưa có báo cáo")
     if result.get("better") and result["better"] != "tie":
         delta = result.get("delta")
         d = f" (Δ {delta:+.1f})" if delta is not None else ""
