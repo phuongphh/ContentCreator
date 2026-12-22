@@ -135,6 +135,9 @@ Biến story đã Việt hoá (Phase 3) thành video Shorts thật — audio, h�
 - **`video/lower_third.py`** / **`video/commentary_card.py`** — render PNG
   tên/vai trò nhân vật và thẻ bình luận (`vn_commentary`) bằng Pillow, overlay
   vào video bằng ffmpeg.
+- **`video/image_generator.py`** — minh hoạ AI qua Replicate
+  (`REPLICATE_API_TOKEN`/`REPLICATE_MODEL_VERSION`), cache theo prompt; thiếu
+  cấu hình hoặc lỗi mạng → fallback gradient, không chặn render.
 - **`video/templates/`** — `load_template(track, format)` — bảng scene cố
   định cho track Drama (`hook → setup → escalation → twist →
   vn_commentary_overlay → reflection_cta`) và AI (giữ nguyên composer đơn-nền
