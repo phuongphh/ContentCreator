@@ -133,13 +133,21 @@ def haiku_scorer(cands: list[dict], context: str, queries: list[str],
         for url in c["frames"]:
             content.append({"type": "image", "source": {"type": "url", "url": url}})
     model = config.HAIKU_MODEL
-    client = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY, timeout=timeout)
+    # No SDK retries: each retry would get the full timeout and overrun the
+    # shared per-video deadline.
+    client = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY, timeout=timeout,
+                                 max_retries=0)
     message = client.messages.create(
         model=model,
         **claude_compat.request_options(model),
         max_tokens=100 * len(cands) + 100,
         messages=[{"role": "user", "content": content}],
     )
+    try:
+        from processors.ai_usage import log_token_usage
+        log_token_usage("drama_clip_curator", None, message, ref_type=None)
+    except Exception:  # noqa: BLE001 - accounting must never break the photo fallback
+        logger.warning("clip scoring usage logging failed", exc_info=True)
     usage = getattr(message, "usage", None)
     try:
         cost = (usage.input_tokens * config_drama.DRAMA_BG_VIDEO_PRICE_IN_PER_MTOK

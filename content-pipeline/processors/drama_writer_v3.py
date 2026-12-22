@@ -116,7 +116,7 @@ def build_prompt(story: dict, fix_notes: str = "", fmt: str = "narrative",
     name = "writer_v3" if fmt == "narrative" else "writer_v3_%s" % fmt
     # v5 adds the per-beat clip-search field; only the opt-in background
     # experiment pays for it, everything else keeps the original v4 prompt.
-    version = "v5" if config_drama.DRAMA_BG_VIDEO_ENABLED else "v4"
+    version = "v6" if config_drama.DRAMA_BG_VIDEO_ENABLED else "v4"
     template = load_prompt("drama", name, version=version)
     skeleton = json.dumps(_skeleton_of(story), ensure_ascii=False)
     return render(
@@ -556,7 +556,7 @@ def _multipart_first_draft(result: dict | None) -> str:
 def build_multipart_prompt(story: dict, total: int, fix_notes: str = "",
                            first_draft: dict | None = None) -> str:
     # v2 = v1 + per-part background clip queries (same switch as the single writer).
-    version = "v2" if config_drama.DRAMA_BG_VIDEO_ENABLED else "v1"
+    version = "v3" if config_drama.DRAMA_BG_VIDEO_ENABLED else "v1"
     template = load_prompt("drama", "writer_v3_multipart", version=version)
     return render(
         template,
