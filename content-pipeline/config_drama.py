@@ -58,8 +58,6 @@ DRAMA_BG_VIDEO_CANDIDATES = max(1, int(os.getenv("DRAMA_BG_VIDEO_CANDIDATES", "1
 DRAMA_BG_VIDEO_FRAMES = max(1, int(os.getenv("DRAMA_BG_VIDEO_FRAMES", "3")))
 DRAMA_BG_VIDEO_MIN_SCORE = float(os.getenv("DRAMA_BG_VIDEO_MIN_SCORE", "6"))
 DRAMA_BG_VIDEO_SCORING_BUDGET_USD = float(os.getenv("DRAMA_BG_VIDEO_SCORING_BUDGET_USD", "0.02"))
-# Conservative Haiku price estimates (USD per million tokens) and tokens per
-# still image — used to refuse a scoring call that would overshoot the budget.
-DRAMA_BG_VIDEO_PRICE_IN_PER_MTOK = float(os.getenv("DRAMA_BG_VIDEO_PRICE_IN_PER_MTOK", "1.0"))
-DRAMA_BG_VIDEO_PRICE_OUT_PER_MTOK = float(os.getenv("DRAMA_BG_VIDEO_PRICE_OUT_PER_MTOK", "5.0"))
+# Token estimate per shrunk still, used to refuse a scoring call that would
+# overshoot the budget (prices come from analytics/pricing.py).
 DRAMA_BG_VIDEO_TOKENS_PER_IMAGE = int(os.getenv("DRAMA_BG_VIDEO_TOKENS_PER_IMAGE", "350"))

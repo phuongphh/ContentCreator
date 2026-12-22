@@ -14,10 +14,15 @@ reused in the same video, recently used clips rank last, and every failure
 caller uses its photo path. Nothing here raises to the caller.
 """
 
+import base64
+import io
 import json
 import logging
 import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor, wait
+from urllib.request import Request, urlopen
 
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -28,6 +33,10 @@ logger = logging.getLogger(__name__)
 
 MAX_CLIPS_PER_SCENE = 3
 MIN_CLIP_SECONDS = 2.0
+# 360x640 = 13x23 patches of 28 px = 299 image tokens (config: 350 per still).
+STILL_MAX_SIZE = (360, 640)
+STILL_FETCH_SECONDS = 8.0
+MAX_STILL_BYTES = 10 * 1024 * 1024
 REPORT_SUFFIX = ".bg_report.json"
 
 # The three independent reject questions (JSON key -> meaning).
@@ -96,47 +105,95 @@ def is_eligible(verdict: dict | None, min_score: float) -> bool:
 
 
 def build_prompt(context: str, queries: list[str]) -> str:
-    return (
-        "Bạn chọn clip nền cho một cảnh video drama (dọc, 9:16). Xem các ảnh tĩnh "
-        "lấy ở nhiều thời điểm của từng clip và chấm độ hợp về BỐI CẢNH và KHÔNG KHÍ "
-        "với nội dung cảnh. Clip tối vẫn chấp nhận nếu hợp cảnh.\n"
-        f"Nội dung cảnh: {context or '(không có mô tả; dựa vào cụm tìm)'}\n"
-        f"Cụm tìm: {'; '.join(queries)}\n"
-        "Với MỖI clip, trả lời riêng từng câu có/không (true/false):\n"
-        "- face_visible: có thấy rõ mặt người không?\n"
-        "- smiling_or_looking_at_camera: có ai cười hoặc nhìn vào máy quay không?\n"
-        "- mood_conflict: không khí của clip có trái với cảnh không?\n"
-        "Và score (0-10) cùng reason (một câu ngắn).\n"
-        'Chỉ trả JSON: {"clips": [{"id": <id>, "score": 0, "face_visible": false, '
-        '"smiling_or_looking_at_camera": false, "mood_conflict": false, "reason": ""}]}'
-    )
+    from processors.prompt_loader import load_prompt, render
+    return render(load_prompt("drama", "clip_scorer", version="v1"),
+                  CONTEXT=context or "(không có mô tả; dựa vào cụm tìm)",
+                  QUERIES="; ".join(queries))
+
+
+def _usd(input_tokens: int, output_tokens: int) -> float:
+    """USD at the shared price table's rate for the scoring model."""
+    from analytics.pricing import cost_usd
+    cost = cost_usd(config.HAIKU_MODEL, input_tokens, output_tokens)
+    if cost is None:  # model missing from the table: assume an expensive one
+        cost = (input_tokens * 1.0 + output_tokens * 5.0) / 1_000_000
+    return cost
 
 
 def estimate_cost(n_clips: int, frames_per_clip: int, prompt_chars: int = 900) -> float:
     """Upper-ish USD estimate of scoring *n_clips* in one call."""
     in_tokens = n_clips * frames_per_clip * config_drama.DRAMA_BG_VIDEO_TOKENS_PER_IMAGE
     in_tokens += prompt_chars // 3 + 20 * n_clips
-    out_tokens = 80 * n_clips + 30
-    return (in_tokens * config_drama.DRAMA_BG_VIDEO_PRICE_IN_PER_MTOK
-            + out_tokens * config_drama.DRAMA_BG_VIDEO_PRICE_OUT_PER_MTOK) / 1_000_000
+    return _usd(in_tokens, 80 * n_clips + 30)
+
+
+def _shrink_still(raw: bytes) -> str:
+    """Base64 JPEG no larger than STILL_MAX_SIZE."""
+    from PIL import Image
+    with Image.open(io.BytesIO(raw)) as img:
+        img = img.convert("RGB")
+        img.thumbnail(STILL_MAX_SIZE)
+        out = io.BytesIO()
+        img.save(out, "JPEG", quality=80)
+    return base64.b64encode(out.getvalue()).decode("ascii")
+
+
+def _fetch_still(url: str, timeout: float) -> str | None:
+    try:
+        req = Request(url, headers={"User-Agent": config.HTTP_USER_AGENT})
+        with urlopen(req, timeout=timeout) as resp:
+            return _shrink_still(resp.read(MAX_STILL_BYTES))
+    except Exception as e:  # noqa: BLE001 - one missing still is not fatal
+        logger.debug("Clip still unavailable (%s): %s", url, e)
+        return None
+
+
+def load_stills(cands: list[dict], timeout: float) -> dict:
+    """{clip id: [small base64 JPEG, ...]}, fetched in parallel within *timeout*.
+
+    Stills are shrunk here rather than passed by URL: Claude bills an image by
+    its size, and a full 1080x1920 still costs about nine times a shrunk one,
+    which would put 36 stills far over the per-video cost target.
+    """
+    pool = ThreadPoolExecutor(max_workers=8)
+    try:
+        jobs = [(c["id"], pool.submit(_fetch_still, url, timeout))
+                for c in cands for url in c["frames"]]
+        wait([job for _, job in jobs], timeout=timeout)
+        out: dict = {}
+        for cid, job in jobs:
+            data = job.result() if job.done() else None
+            if data:
+                out.setdefault(cid, []).append(data)
+        return out
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def haiku_scorer(cands: list[dict], context: str, queries: list[str],
-                 timeout: float) -> tuple[str, float]:
+                 timeout: float) -> tuple[str, float | None]:
     """One Haiku call over every candidate's stills -> (reply text, USD cost)."""
     import anthropic
     import claude_compat
 
+    start = time.monotonic()
+    stills = load_stills(cands, min(STILL_FETCH_SECONDS, timeout / 2))
+    if not stills:
+        raise RuntimeError("no clip still could be loaded")
     content = [{"type": "text", "text": build_prompt(context, queries)}]
     for c in cands:
+        if c["id"] not in stills:
+            continue  # not shown, so it gets no verdict and cannot be chosen
         content.append({"type": "text", "text": f"Clip id={c['id']}:"})
-        for url in c["frames"]:
-            content.append({"type": "image", "source": {"type": "url", "url": url}})
+        for data in stills[c["id"]]:
+            content.append({"type": "image", "source": {
+                "type": "base64", "media_type": "image/jpeg", "data": data}})
     model = config.HAIKU_MODEL
     # No SDK retries: each retry would get the full timeout and overrun the
     # shared per-video deadline.
-    client = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY, timeout=timeout,
-                                 max_retries=0)
+    client = anthropic.Anthropic(
+        api_key=config.ANTHROPIC_API_KEY,
+        timeout=max(1.0, timeout - (time.monotonic() - start)), max_retries=0)
     message = client.messages.create(
         model=model,
         **claude_compat.request_options(model),
@@ -148,11 +205,8 @@ def haiku_scorer(cands: list[dict], context: str, queries: list[str],
         log_token_usage("drama_clip_curator", None, message, ref_type=None)
     except Exception:  # noqa: BLE001 - accounting must never break the photo fallback
         logger.warning("clip scoring usage logging failed", exc_info=True)
-    usage = getattr(message, "usage", None)
     try:
-        cost = (usage.input_tokens * config_drama.DRAMA_BG_VIDEO_PRICE_IN_PER_MTOK
-                + usage.output_tokens * config_drama.DRAMA_BG_VIDEO_PRICE_OUT_PER_MTOK
-                ) / 1_000_000
+        cost = _usd(message.usage.input_tokens, message.usage.output_tokens)
     except Exception:  # noqa: BLE001
         cost = None
     return claude_compat.reply_text(message), cost

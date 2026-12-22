@@ -3,6 +3,8 @@ from __future__ import annotations
 """Drama clip curation (look at stills, hard-reject flags, multi-clip scenes,
 fallbacks, report) — all offline: stock search, Haiku and ffmpeg are faked."""
 
+import base64
+import io
 import json
 import os
 import shutil
@@ -16,6 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import config
 import config_drama
+from analytics.pricing import cost_usd
 import processors.drama_clip_curator as cc
 from processors.drama_bg_queries import (
     extract_bg_queries, scene_contexts, scene_queries, scene_query_sets,
@@ -24,6 +27,11 @@ import video.pexels_downloader as pd
 from video import drama_composer as dc
 from video.drama_composer import build_drama_scene_reel
 from video.templates.drama import DRAMA_SHORTS_TEMPLATE
+
+try:
+    from PIL import Image
+except ImportError:  # optional in the bare unit-test environment
+    Image = None
 
 SCENES = DRAMA_SHORTS_TEMPLATE["scenes"]
 THREE = ["empty dining table", "beer bar neon", "warm lamp light"]
@@ -371,7 +379,9 @@ class TestHaikuScorer(unittest.TestCase):
                 return SimpleNamespace(
                     usage=SimpleNamespace(input_tokens=1000, output_tokens=200),
                     content=[SimpleNamespace(type="text", text='{"clips": []}')])
-        with patch("anthropic.Anthropic", FakeClient):
+        stills = {1: ["a", "b", "c"], 2: ["d", "e", "f"]}
+        with patch("anthropic.Anthropic", FakeClient), \
+             patch.object(cc, "load_stills", return_value=stills):
             text, cost = cc.haiku_scorer([_cand(1), _cand(2)], "Cảnh quán bia", THREE, 12.0)
         req = captured["req"]
         self.assertEqual(req["model"], config.HAIKU_MODEL)
@@ -379,9 +389,81 @@ class TestHaikuScorer(unittest.TestCase):
         images = [b for b in content if b["type"] == "image"]
         self.assertEqual(len(images), 6)
         self.assertIn("Cảnh quán bia", content[0]["text"])
-        self.assertEqual(captured["init"]["timeout"], 12.0)
-        self.assertAlmostEqual(cost, (1000 * 1.0 + 200 * 5.0) / 1e6)
+        self.assertEqual({b["source"]["type"] for b in images}, {"base64"})
+        self.assertAlmostEqual(captured["init"]["timeout"], 12.0, delta=1.0)
+        self.assertAlmostEqual(cost, cost_usd(config.HAIKU_MODEL, 1000, 200))
         self.assertEqual(text, '{"clips": []}')
+
+
+    def test_clip_without_stills_is_not_shown_and_no_stills_means_error(self):
+        sent = []
+
+        class FakeClient:
+            def __init__(self, **kw):
+                self.messages = SimpleNamespace(create=self.create)
+
+            def create(self, **kw):
+                sent.append(kw["messages"][0]["content"])
+                return SimpleNamespace(usage=None,
+                                       content=[SimpleNamespace(type="text", text="{}")])
+        with patch("anthropic.Anthropic", FakeClient):
+            with patch.object(cc, "load_stills", return_value={2: ["x"]}):
+                cc.haiku_scorer([_cand(1), _cand(2)], "c", THREE, 12.0)
+            with patch.object(cc, "load_stills", return_value={}), \
+                 self.assertRaises(RuntimeError):
+                cc.haiku_scorer([_cand(1)], "c", THREE, 12.0)
+        self.assertEqual(len(sent), 1)
+        texts = [b["text"] for b in sent[0] if b["type"] == "text"]
+        self.assertIn("Clip id=2:", texts)
+        self.assertNotIn("Clip id=1:", texts)
+
+
+class TestStillsAndCost(unittest.TestCase):
+    def _jpeg(self, size):
+        out = io.BytesIO()
+        Image.new("RGB", size, "gray").save(out, "JPEG")
+        return out.getvalue()
+
+    @unittest.skipUnless(Image, "Pillow not installed")
+    def test_large_stills_are_shrunk_below_the_token_estimate(self):
+        for size in ((1080, 1920), (2160, 3840), (1920, 1080)):
+            raw = base64.b64decode(cc._shrink_still(self._jpeg(size)))
+            w, h = Image.open(io.BytesIO(raw)).size
+            tokens = -(-w // 28) * -(-h // 28)  # Claude vision: 28x28 px patches
+            self.assertLessEqual(tokens, config_drama.DRAMA_BG_VIDEO_TOKENS_PER_IMAGE)
+
+    @unittest.skipUnless(Image, "Pillow not installed")
+    def test_failed_stills_are_left_out(self):
+        good = self._jpeg((90, 160))
+
+        def fake_open(req, timeout=None):
+            if "/1_" in req.full_url:
+                raise OSError("gone")
+            return io.BytesIO(good)
+        with patch.object(cc, "urlopen", side_effect=fake_open):
+            stills = cc.load_stills([_cand(1), _cand(2)], 5.0)
+        self.assertEqual(list(stills), [2])
+        self.assertEqual(len(stills[2]), 3)
+
+    def test_default_budget_scores_every_scene_with_all_candidates(self):
+        # A wrong price table once spent the whole budget on the first scene.
+        cands = [_cand(i) for i in range(100)]
+        w = FakeWorld(cands)
+
+        def scorer(cs, context, queries, timeout):
+            w.scorer(cs, context, queries, timeout)
+            return (json.dumps({"clips": [_row(c["id"]) for c in cs]}),
+                    cc.estimate_cost(len(cs), 3))
+
+        def searcher(queries, used, state, limit=12, frames=3):
+            return [c for c in cands if c["id"] not in used][:limit]
+        cur = cc.ClipCurator({"remaining": lambda: 90.0}, searcher=searcher, scorer=scorer,
+                             downloader=w.downloader, probe=w.probe, recent=lambda: set())
+        with patch.object(config, "HAIKU_MODEL", "claude-haiku-5-5"):
+            for i in range(len(SCENES)):
+                self.assertTrue(cur.curate_scene(THREE, f"c{i}", 5.0)["clips"])
+        self.assertEqual([len(c["ids"]) for c in w.score_calls], [12] * len(SCENES))
+        self.assertLessEqual(cur.spent, 0.02)
 
 
 class TestReelCuration(unittest.TestCase):
