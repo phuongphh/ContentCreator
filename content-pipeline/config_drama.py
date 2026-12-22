@@ -27,6 +27,20 @@ DRAMA_CATEGORY_WEEKLY = os.getenv(
 # Written-but-unproduced scripts wanted per scheduled category.
 DRAMA_CATEGORY_STOCK_MIN = int(os.getenv("DRAMA_CATEGORY_STOCK_MIN", "2"))
 
+# --- Multi-part stories (2-3 consecutive videos) ---
+# One switch, default OFF. Off = every story is written and rendered as one part,
+# exactly as before. On = a story whose quality score is >= the threshold AND whose
+# scorer-suggested part count is 2 or 3 is told as that many narrative videos.
+DRAMA_MULTIPART_ENABLED = os.getenv(
+    "DRAMA_MULTIPART_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
+DRAMA_MULTIPART_MIN_SCORE = float(os.getenv("DRAMA_MULTIPART_MIN_SCORE", "80"))
+# Max words of the cliffhanger sentence that ends every non-final part.
+DRAMA_MULTIPART_CLIFFHANGER_MAX_WORDS = int(
+    os.getenv("DRAMA_MULTIPART_CLIFFHANGER_MAX_WORDS", "20"))
+# Spoken after the cliffhanger of every non-final part.
+DRAMA_MULTIPART_TEASER = os.getenv(
+    "DRAMA_MULTIPART_TEASER", "Phần tiếp theo ngày mai, follow để không bỏ lỡ.")
+
 # --- Drama video-clip background experiment ("drama_bg_video") ---
 # Opt-in, default OFF (current photo behaviour unchanged). When ON, videos
 # alternate by local (Asia/Ho_Chi_Minh) day-of-month: even = "clip" arm (Pexels

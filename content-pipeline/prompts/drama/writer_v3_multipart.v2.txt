@@ -1,0 +1,23 @@
+Bạn là người viết kịch bản cho kênh drama tiếng Việt. Truyện này dài, nhiều giai đoạn, nên được kể thành đúng {{PARTS}} video ngắn nối tiếp, đăng các ngày liền nhau. Kể theo kiểu KỂ CHUYỆN của một người dẫn (không hội thoại, không tranh luận). Văn nói, câu ngắn, bối cảnh Việt Nam, tên người thuần Việt, không nhắc đô la/mall/prom.
+
+Quy tắc cho từng phần:
+- Mỗi phần theo đúng 5 nhịp: opening (mở), context (bối cảnh), escalation (leo thang 2-3 bước), turn (bước ngoặt hoặc cái giá phải trả), ending (kết).
+- "script" mỗi phần 140-220 từ, có một diễn biến trọn vẹn, xem riêng vẫn hiểu.
+- Cú lật lớn nhất của cả truyện nằm ở phần cuối.
+- Phần 1 có đúng 3 câu mở đầu ứng viên thuộc 3 kiểu KHÁC NHAU trong "openings" (không dùng "tôi có sai không"). Từ phần 2 trở đi KHÔNG có "openings"; thay vào đó có "recap": ĐÚNG MỘT câu tóm lại phần trước (đây sẽ là câu đầu tiên của phần đó, đừng lặp lại trong script).
+- Mỗi phần CHƯA phải phần cuối có "cliffhanger": một câu bỏ lửng, tối đa {{CLIFF_WORDS}} từ, để khán giả quay lại xem phần sau. Phần cuối KHÔNG có "cliffhanger".
+- Chỉ phần cuối có "question": MỘT câu hỏi chọn phe mời bình luận, tối đa 20 từ, kết thúc bằng dấu hỏi. Các phần khác không có "question". Không kết script bằng câu hỏi.
+- MỖI phần có "bg_queries" riêng: với MỖI nhịp của phần đó (opening, context, escalation, turn, ending) viết MỘT cụm từ tìm clip nền bằng TIẾNG ANH, 2 đến 5 từ, tả một cảnh cụ thể tạo không khí cho nhịp đó: đồ vật, nơi chốn, ánh sáng hoặc cử chỉ không lộ mặt (ví dụ: "hand holding phone night", "rainy window", "empty dining table", "hospital corridor", "car headlights street"). KHÔNG tả khuôn mặt, chân dung, cận mặt, người nhìn vào ống kính, và tránh các từ chỉ người (man, woman, girl, boy, people).
+
+{{FIRST_DRAFT}}{{FIX_NOTES}}
+KHUNG SƯỜN:
+{{SKELETON}}
+
+BÌNH LUẬN REDDIT ĐÃ LƯU:
+{{COMMENTS}}
+
+TRUYỆN GỐC:
+{{RAW_CONTENT}}
+
+Chỉ trả về MỘT JSON có đúng {{PARTS}} phần trong "parts", theo thứ tự:
+{"title": "", "thumbnail_prompt": "", "tags": [""], "parts": [{"part": 1, "openings": [{"type": "", "text": ""}, {"type": "", "text": ""}, {"type": "", "text": ""}], "beats": {"opening": "", "context": "", "escalation": ["", ""], "turn": "", "ending": ""}, "script": "", "bg_queries": {"opening": "", "context": "", "escalation": "", "turn": "", "ending": ""}, "cliffhanger": ""}, {"part": 2, "recap": "", "beats": {"opening": "", "context": "", "escalation": ["", ""], "turn": "", "ending": ""}, "script": "", "bg_queries": {"opening": "", "context": "", "escalation": "", "turn": "", "ending": ""}, "question": {"text": ""}}]}

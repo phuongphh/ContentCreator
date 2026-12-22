@@ -323,8 +323,13 @@ def render_approved_stories(limit: int | None = None,
     limit = _render_budget(limit)
     if limit <= 0:
         return []
+    # Queue room for a multi-part story: every part counts as one video, and the
+    # parts of one story are rendered in the same run even past the per-run limit.
+    room = _render_budget(max(limit, 3)) if config_drama.DRAMA_MULTIPART_ENABLED else limit
     if config_drama.DRAMA_CATEGORY_PLAN_ENABLED:
-        return _render_by_category(limit, summary)
+        if room == limit:
+            return _render_by_category(limit, summary)
+        return _render_by_category(limit, summary, room=room)
     # Search the approved backlog for the due format. A recent-only slice can
     # miss dialogue whenever fresh narrative drafts arrive every day.
     candidates = [
@@ -334,17 +339,36 @@ def render_approved_stories(limit: int | None = None,
     created: list[int] = []
     attempts_left = limit * 3
     while candidates and len(created) < limit and attempts_left:
+        if config_drama.DRAMA_MULTIPART_ENABLED:
+            candidates = _fitting(candidates, room - len(created), key=lambda c: c[0])
+            if not candidates:
+                break
         position = get_int(RENDER_CYCLE_KEY, 0) % len(RENDER_CYCLE)
         due = RENDER_CYCLE[position]
-        index = next((i for i, (_, fmt) in enumerate(candidates) if fmt == due), None)
-        matched = index is not None
-        if not matched:
+        cont = (next((i for i, (s, _) in enumerate(candidates) if _is_continuation(s)), None)
+                if config_drama.DRAMA_MULTIPART_ENABLED else None)
+        index = cont if cont is not None else next(
+            (i for i, (_, fmt) in enumerate(candidates) if fmt == due), None)
+        matched = index is not None and cont is None
+        if index is None:
             index = next((i for i, (_, fmt) in enumerate(candidates)
                           if fmt == "narrative"), 0)
             if due != "narrative" and summary is not None:
                 summary.setdefault("render_notes", []).append(
                     f"Thiếu kịch bản dạng {due}: dựng narrative thay thế, giữ nguyên vị trí chu kỳ")
         story, _ = candidates.pop(index)
+        missing = _missing_parts(story)
+        if missing is not None:
+            if not missing:
+                logger.info("Story %d already has every part — skipping (resume guard)",
+                            story["id"])
+                continue
+            attempts_left -= 1
+            ids = _render_multipart(story, missing, _multipart_info(story)[1])
+            created.extend(ids)
+            if ids and matched:
+                set_int(RENDER_CYCLE_KEY, (position + 1) % len(RENDER_CYCLE))
+            continue
         # Resume guard: row 'failed' (lỗi transient đã phát hiện — TTS chết,
         # ffmpeg lỗi) KHÔNG chặn retry; mọi row khác (kể cả 'draft' do crash
         # giữa render — không biết đã đi tới đâu) chặn auto-render lại, chờ
@@ -375,16 +399,43 @@ def _upcoming_post_days(count: int) -> list[datetime]:
     return free_slots(DRAMA_DESTINATION, specs, now, days=max(30, count * 2))[:count]
 
 
-def _render_by_category(limit: int, summary: dict | None) -> list[int]:
+def _fitting(candidates: list, room_left: int, key=lambda s: s) -> list:
+    """Drop multi-part stories that need more videos than the queue has room for
+    (they are not started; a one-part story is chosen instead)."""
+    kept = []
+    for c in candidates:
+        missing = _missing_parts(key(c))
+        if missing is None or len(missing) <= room_left:
+            kept.append(c)
+    return kept
+
+
+def _render_by_category(limit: int, summary: dict | None,
+                        room: int | None = None) -> list[int]:
     """Part B render: each video takes the top script of its slot's weekday category.
 
     Missing category → top script overall (never skip) + a report line.
+    A multi-part story is chosen by its part 1's slot; later parts follow on the
+    next free slots whatever their weekday category.
     """
     from processors import drama_categories as cats
+    room = limit if room is None else room
     candidates = list(get_ranked("approved", "drama"))  # best score first
     created: list[int] = []
     attempts_left = limit * 3
     while candidates and len(created) < limit and attempts_left:
+        if config_drama.DRAMA_MULTIPART_ENABLED:
+            candidates = _fitting(candidates, room - len(created))
+            if not candidates:
+                break
+        cont = next((s for s in candidates if _is_continuation(s)), None) \
+            if config_drama.DRAMA_MULTIPART_ENABLED else None
+        if cont is not None:
+            candidates.remove(cont)
+            missing = _missing_parts(cont)
+            attempts_left -= 1
+            created.extend(_render_multipart(cont, missing, _multipart_info(cont)[1]))
+            continue
         # Re-read the real queue each time: the next free slot only advances
         # when the previous video was actually scheduled (dispatch can fail).
         try:
@@ -406,6 +457,15 @@ def _render_by_category(limit: int, summary: dict | None) -> list[int]:
         if story is None:
             story = candidates[0]
         candidates.remove(story)
+        missing = _missing_parts(story)
+        if missing is not None:
+            if not missing:
+                logger.info("Story %d already has every part — skipping (resume guard)",
+                            story["id"])
+                continue
+            attempts_left -= 1
+            created.extend(_render_multipart(story, missing, _multipart_info(story)[1]))
+            continue
         existing = [v for v in get_videos_by_story(story["id"])
                     if v.get("status") not in ("failed", "rejected")]
         if existing:
@@ -420,8 +480,144 @@ def _render_by_category(limit: int, summary: dict | None) -> list[int]:
     return created
 
 
-def _render_story(story: dict) -> int | None:
+YOUTUBE_TITLE_MAX = 100  # publisher/youtube_uploader.py cuts titles here
+PART_TITLE_RE = re.compile(r"\(Phần (\d+)/(\d+)\)\s*$")
+# Whether the last _render_story() dispatch (schedule/Telegram) succeeded; the
+# multi-part loop stops on a failed dispatch so parts never queue out of order.
+_LAST_DISPATCH_OK = [True]
+
+
+def _part_title(title: str, index: int, total: int) -> str:
+    """`title (Phần i/N)`, shortening the base title so the marker always survives.
+
+    The YouTube uploader cuts titles at YOUTUBE_TITLE_MAX characters; without this
+    a long title would be published with the part marker cut off.
+    """
+    suffix = f" (Phần {index}/{total})"
+    room = YOUTUBE_TITLE_MAX - len(suffix)
+    if len(title) > room:
+        title = title[:room - 1].rstrip() + "…"
+    return title + suffix
+
+
+def _multipart_info(story: dict) -> tuple[dict, int] | None:
+    """(rewrite, total_parts) for a stored multi-part script while the switch is on."""
+    if not config_drama.DRAMA_MULTIPART_ENABLED:
+        return None
+    try:
+        rewrite = json.loads(story.get("rewritten_content") or "")
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(rewrite, dict) or not rewrite.get("multipart"):
+        return None
+    parts = rewrite.get("parts")
+    if (not isinstance(parts, list) or not 2 <= len(parts) <= 3
+            or rewrite.get("total_parts") != len(parts)
+            or not all(isinstance(p, dict) and p.get("script") for p in parts)):
+        return None
+    return rewrite, len(parts)
+
+
+def _done_parts(story_id: int) -> set[int] | None:
+    """Parts that already have a valid (not failed/rejected) video.
+
+    None when a valid video without a part marker exists (story already produced
+    as a single video).
+    """
+    done: set[int] = set()
+    for v in get_videos_by_story(story_id):
+        if v.get("status") in ("failed", "rejected"):
+            continue
+        m = PART_TITLE_RE.search(v.get("youtube_title") or "")
+        if not m:
+            return None
+        done.add(int(m.group(1)))
+    return done
+
+
+def _missing_parts(story: dict) -> list[int] | None:
+    """None for a one-part story; else the part numbers still without a video."""
+    info = _multipart_info(story)
+    if info is None:
+        return None
+    total = info[1]
+    done = _done_parts(story["id"])
+    if done is None:
+        return []
+    missing = [i for i in range(1, total + 1) if i not in done]
+    # A part stuck at 'draft' (crashed render) is not finished: parts after it wait
+    # until it is resolved, so later parts never publish ahead of it.
+    drafts = {int(m.group(1)) for v in get_videos_by_story(story["id"])
+              if v.get("status") == "draft"
+              for m in [PART_TITLE_RE.search(v.get("youtube_title") or "")] if m}
+    if drafts:
+        first_draft = min(drafts)
+        missing = [i for i in missing if i < first_draft]
+    return missing
+
+
+def _part_scheduled(video_id: int) -> bool:
+    """True when the video has an active schedule on its destination channel."""
+    from storage.database import get_video
+    from storage.scheduled_posts import find_active
+    video = get_video(video_id) or {}
+    destination = video.get("destination")
+    if not destination:
+        return True
+    return find_active(video_id, destination) is not None
+
+
+def _is_continuation(story: dict) -> bool:
+    """Multi-part story with some (not all, not zero) parts already rendered."""
+    missing = _missing_parts(story)
+    return missing is not None and 0 < len(missing) < _multipart_info(story)[1]
+
+
+def _part_view(rewrite: dict, index: int, total: int) -> dict:
+    """The rewrite as a single-video script for part `index` of `total`."""
+    part = rewrite["parts"][index - 1]
+    view = dict(rewrite)
+    view["hook"] = part.get("hook") or ""
+    view["script"] = part["script"]
+    view["beats"] = part.get("beats")
+    view["opening_candidates"] = part.get("opening_candidates")
+    view["bg_queries"] = part.get("bg_queries")  # each part films its own beats
+    view["vn_commentary"] = rewrite.get("vn_commentary") or ""
+    view["vn_reactions"] = rewrite.get("vn_reactions") or ""
+    view.pop("question", None)
+    if index == total:
+        if part.get("question"):
+            view["question"] = part["question"]
+    else:
+        # Cliffhanger is the end of the script; the teaser follows it. No comment
+        # invite, no net-citizen comments before the final part.
+        view["vn_commentary"] = config_drama.DRAMA_MULTIPART_TEASER
+        view["vn_reactions"] = ""
+    return view
+
+
+def _render_multipart(story: dict, missing: list[int], total: int) -> list[int]:
+    """Render the missing parts in order; stop at the first failure."""
+    ids: list[int] = []
+    for index in missing:
+        _LAST_DISPATCH_OK[0] = True
+        video_id = _render_story(story, part=(index, total))
+        if not video_id:
+            break
+        ids.append(video_id)
+        if not _LAST_DISPATCH_OK[0]:
+            logger.warning("Story %d part %d not dispatched — later parts wait for the "
+                           "next run to keep the order", story["id"], index)
+            break
+    return ids
+
+
+def _render_story(story: dict, part: tuple[int, int] | None = None) -> int | None:
     """Render 1 story: TTS → subtitle → compose → DB → push review.
+
+    `part=(i, N)` renders part i of a multi-part story as its own video: title
+    "(Phần i/N)", the part's script, and the story turns 'produced' only once
+    every part has a video.
 
     Thứ tự ghi DB cho resume an toàn: insert video row (gắn story_id) TRƯỚC
     khi render — crash giữa render để lại row 'draft' + story vẫn 'approved',
@@ -447,6 +643,15 @@ def _render_story(story: dict) -> int | None:
         update_status(story_id, "needs_review")
         return None
 
+    if part is not None:
+        try:
+            rewrite = _part_view(rewrite, part[0], part[1])
+        except (KeyError, IndexError, TypeError):
+            logger.error("Story %d has no usable part %d — flagging needs_review",
+                         story_id, part[0])
+            update_status(story_id, "needs_review")
+            return None
+
     from processors.drama_rewriter import dialogue_issues, parse_dialogue
     dialogue = parse_dialogue(rewrite)
     issues = dialogue_issues(rewrite, dialogue)
@@ -462,11 +667,15 @@ def _render_story(story: dict) -> int | None:
         return None
 
     title = rewrite.get("title", "") or (story.get("title") or "")
+    if part is not None:
+        title = _part_title(title, *part)
     tags = rewrite.get("tags") or []
     hashtags = " ".join(f"#{str(t).strip().lstrip('#').replace(' ', '')}"
                         for t in tags if str(t).strip())
 
     description = rewrite.get("hook", "") or title
+    if part is not None and part[0] > 1:
+        description = title  # the hook of a later part is its recap sentence
     if config_drama.DRAMA_CATEGORY_PLAN_ENABLED:
         from processors.drama_categories import category_hashtag
         cat_tag = category_hashtag(story.get("category"))
@@ -488,7 +697,15 @@ def _render_story(story: dict) -> int | None:
 
     # Opt-in background experiment: the label records the ASSIGNED arm even if
     # some/all clip scenes later fall back to photos.
-    bg_arm = bg_experiment_arm()
+    bg_when = None
+    if part is not None and config_drama.DRAMA_BG_VIDEO_ENABLED:
+        # Each part is labelled by its own posting day (parts may differ).
+        try:
+            slots = _upcoming_post_days(1)
+            bg_when = slots[0] if slots else None
+        except Exception as e:  # noqa: BLE001 - labelling must never stop rendering
+            logger.warning("Không tính được ngày đăng của phần %d (%s)", part[0], e)
+    bg_arm = bg_experiment_arm(bg_when)
     if bg_arm:
         set_video_experiment(video_id, BG_EXPERIMENT_ID, bg_arm)
 
@@ -577,14 +794,20 @@ def _render_story(story: dict) -> int | None:
         logger.warning("Thumbnail generation failed (non-fatal): %s", e)
 
     update_video_status(video_id, "ready")
-    update_status(story_id, "produced",
-                  produced_at=datetime.now().isoformat(sep=" ", timespec="seconds"))
+    if part is None or set(range(1, part[1] + 1)) <= (_done_parts(story_id) or set()):
+        update_status(story_id, "produced",
+                      produced_at=datetime.now().isoformat(sep=" ", timespec="seconds"))
 
     # Tự phát hành: YouTube auto theo CADENCE, TikTok gửi Telegram đăng tay
     # (KHÔNG còn nút ✅ chặn). Dispatch lỗi để video kẹt 'ready';
     # _dispatch_stuck_videos() tự thử lại lần chạy render sau.
     from notifier.review_bot import auto_dispatch
-    if not auto_dispatch(video_id):
+    _LAST_DISPATCH_OK[0] = bool(auto_dispatch(video_id))
+    if (_LAST_DISPATCH_OK[0] and part is not None and part[0] < part[1]
+            and not _part_scheduled(video_id)):
+        # auto_dispatch reports success even when no YouTube slot was found.
+        _LAST_DISPATCH_OK[0] = False
+    if not _LAST_DISPATCH_OK[0]:
         logger.error("Could not auto-dispatch video %d — video stays 'ready'; "
                      "_dispatch_stuck_videos() sẽ tự thử lại ở lần chạy render sau",
                      video_id)

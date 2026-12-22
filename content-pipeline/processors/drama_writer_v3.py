@@ -245,11 +245,34 @@ def _normalize_dialogue(draft, fmt, beats, openings, q, question) -> dict:
     })
 
 
-def critique(result: dict, story_id=None) -> tuple[dict, int, list]:
-    """One cheap critic call. Returns (scores, best_opening_index, fixes<=3)."""
+def _part_critic_note(part: int, total: int) -> str:
+    """Overrides for the critic's single-video rules, matching _normalize_part()."""
+    lines = ["\n\nLƯU Ý — đây là PHẦN %d/%d của một truyện nhiều phần. "
+             "Các quy tắc sau THAY THẾ mọi yêu cầu trái ngược ở trên:" % (part, total)]
+    if part < total:
+        lines.append("- KHÔNG có câu hỏi chọn phe/mời bình luận; phần này PHẢI kết bằng một "
+                     "câu bỏ lửng. Không trừ điểm vì thiếu câu hỏi.")
+    else:
+        lines.append("- Phần cuối PHẢI có câu hỏi mời bình luận ở cuối.")
+    if part > 1:
+        lines.append("- Câu đầu tiên là một câu tóm tắt phần trước; chỉ có 1 ứng viên mở đầu, "
+                     "không đòi đủ 3. Không trừ điểm vì thiếu ứng viên.")
+    lines.append("- Chấm phần này như một diễn biến trọn vẹn, xem riêng vẫn hiểu.")
+    return "\n".join(lines)
+
+
+def critique(result: dict, story_id=None, part_info: tuple[int, int] | None = None
+             ) -> tuple[dict, int, list]:
+    """One cheap critic call. Returns (scores, best_opening_index, fixes<=3).
+
+    `part_info=(i, N)` makes the critic judge part i of an N-part story by the
+    multi-part contract instead of the single-video one.
+    """
     template = load_prompt("drama", "critic_v3", version="v3")
     prompt = render(template, DRAFT=json.dumps(
         {k: result[k] for k in ("beats", "opening_candidates", "script")}, ensure_ascii=False))
+    if part_info:
+        prompt += _part_critic_note(*part_info)
     reply = _call_model(prompt, config_drama.DRAMA_V3_CRITIC_MODEL,
                         config_drama.DRAMA_V3_CRITIC_MAX_TOKENS, "drama_critic_v3", story_id)
     scores = {}
@@ -259,7 +282,8 @@ def critique(result: dict, story_id=None) -> tuple[dict, int, list]:
             raise ValueError("critic score %r invalid: %r" % (k, v))
         scores[k] = float(v)
     idx = reply.get("best_opening_index", 0)
-    idx = idx if isinstance(idx, int) and 0 <= idx < 3 else 0
+    n_open = len(result.get("opening_candidates") or []) or 3
+    idx = idx if isinstance(idx, int) and 0 <= idx < min(3, n_open) else 0
     raw_fixes = reply.get("fixes")
     fixes = []
     if isinstance(raw_fixes, list):
@@ -359,5 +383,259 @@ def write_story_v3(story: dict, fmt: str = "narrative") -> tuple[str, dict | Non
     if threshold > 0 and avg < threshold:
         logger.info("Story %s v3 below drop threshold (%.2f<%.2f): needs_review",
                     story.get("id"), avg, threshold)
+        return "needs_review", result
+    return "approved", result
+
+
+# --- Multi-part stories (2-3 consecutive videos) ---------------------------------
+
+def _scoring_of(story: dict) -> dict:
+    meta = story.get("metadata")
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except ValueError:
+            meta = None
+    scoring = meta.get("scoring") if isinstance(meta, dict) else None
+    return scoring if isinstance(scoring, dict) else {}
+
+
+def multipart_count(story: dict) -> int:
+    """Number of parts to write for `story`: 1 unless the switch is on, the quality
+    score reaches the threshold and the scorer suggested 2 or 3 parts."""
+    if not config_drama.DRAMA_MULTIPART_ENABLED:
+        return 1
+    score = story.get("quality_score")
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        return 1
+    if score < config_drama.DRAMA_MULTIPART_MIN_SCORE:
+        return 1
+    parts = _scoring_of(story).get("parts")
+    if isinstance(parts, bool) or parts not in (2, 3):
+        return 1
+    return parts
+
+
+def _is_one_sentence(text: str) -> bool:
+    pieces = [p for p in re.split(r"(?<=[.!?…])\s+", str(text or "").strip()) if p.strip()]
+    return len(pieces) == 1
+
+
+def _normalize_part(p: dict, index: int, total: int) -> dict:
+    """Validate one part of a multi-part draft. Raises ValueError."""
+    label = "part %d" % index
+    if not isinstance(p, dict):
+        raise ValueError("%s must be an object" % label)
+    beats = p.get("beats")
+    if not isinstance(beats, dict) or any(not beats.get(k) for k in BEAT_KEYS):
+        raise ValueError("%s must have 5 beats: %s" % (label, (BEAT_KEYS,)))
+    esc = beats.get("escalation")
+    if isinstance(esc, list) and not 2 <= len(esc) <= 3:
+        raise ValueError("%s escalation needs 2-3 steps" % label)
+    final = index == total
+    recap = ""
+    if index == 1:
+        openings = []
+        for o in p.get("openings") or []:
+            if isinstance(o, dict) and o.get("text") and o.get("type"):
+                if _norm(o["text"]) != _norm(BANNED_OPENING):
+                    openings.append({"type": str(o["type"]).strip(),
+                                     "text": str(o["text"]).strip()})
+        if len(openings) != 3 or len({_norm(o["type"]) for o in openings}) != 3:
+            raise ValueError("part 1 needs exactly 3 opening candidates of 3 distinct types")
+        hook = openings[0]["text"]
+    else:
+        recap = str(p.get("recap") or "").strip()
+        if not recap or not _is_one_sentence(recap):
+            raise ValueError("%s must start with a recap of exactly one sentence" % label)
+        openings = [{"type": "recap", "text": recap}]
+        hook = recap
+    script = str(p.get("script") or "").strip()
+    if not script:
+        raise ValueError("%s has no script" % label)
+    question = ""
+    cliffhanger = ""
+    q = p.get("question")
+    q_text = q.get("text") if isinstance(q, dict) else None
+    if final:
+        if str(p.get("cliffhanger") or "").strip():
+            raise ValueError("the final part must not have a cliffhanger")
+        if not isinstance(q, dict) or not isinstance(q_text, str) or not q_text.strip():
+            raise ValueError("the final part needs a comment-invite question")
+        question = q_text.strip()
+        if len(question.split()) > QUESTION_MAX_WORDS:
+            raise ValueError("question has more than %d words" % QUESTION_MAX_WORDS)
+        if not question.endswith("?"):
+            raise ValueError("question must end with a question mark")
+        script = script.replace(question, "").strip()
+        sentences = re.split(r"(?<=[.!?])\s+", script)
+        if sentences and sentences[-1].endswith("?"):
+            script = " ".join(sentences[:-1]).strip()
+        tail = question
+    else:
+        if isinstance(q_text, str) and q_text.strip():
+            raise ValueError("%s must not have a question (only the final part does)" % label)
+        cliffhanger = str(p.get("cliffhanger") or "").strip()
+        if not cliffhanger:
+            raise ValueError("%s needs a cliffhanger sentence" % label)
+        limit = config_drama.DRAMA_MULTIPART_CLIFFHANGER_MAX_WORDS
+        if len(cliffhanger.split()) > limit:
+            raise ValueError("%s cliffhanger has more than %d words" % (label, limit))
+        script = script.replace(cliffhanger, "").strip()
+        tail = cliffhanger
+    body = ("%s %s" % (recap, script)).strip()
+    composed = body + "\n\n" + tail
+    words = len(composed.split())
+    if not V3_HARD_MIN_WORDS <= words <= V3_HARD_MAX_WORDS:
+        raise ValueError("%s has %d words, outside %d-%d" % (
+            label, words, V3_HARD_MIN_WORDS, V3_HARD_MAX_WORDS))
+    part = {
+        "part": index,
+        "total": total,
+        "hook": hook,
+        "recap": recap,
+        "script": composed,
+        "script_body": script,
+        "beats": beats,
+        "opening_candidates": openings,
+    }
+    if final:
+        part["question"] = {"text": question}
+    else:
+        part["cliffhanger"] = cliffhanger
+    return _with_bg_queries(p, part)
+
+
+def normalize_multipart(draft: dict, total: int) -> dict:
+    """Validate a multi-part draft and build the stored result. Raises ValueError.
+
+    All-or-nothing: any invalid part (or a wrong part count) invalidates the story.
+    """
+    if not isinstance(draft, dict):
+        raise ValueError("draft must be an object")
+    if not draft.get("title") or not draft.get("tags"):
+        raise ValueError("title and tags required")
+    raw = draft.get("parts")
+    if not isinstance(raw, list) or len(raw) != total:
+        raise ValueError("expected %d parts, got %s" % (
+            total, len(raw) if isinstance(raw, list) else "none"))
+    parts = [_normalize_part(p, i, total) for i, p in enumerate(raw, 1)]
+    first = parts[0]
+    # Top-level fields describe part 1, so a renderer without multi-part support
+    # still builds a normal video from it.
+    return _with_bg_queries(raw[0], {
+        "title": str(draft["title"]),
+        "hook": first["hook"],
+        "script": first["script"],
+        "vn_commentary": "",
+        "vn_reactions": "",
+        "thumbnail_prompt": str(draft.get("thumbnail_prompt") or draft["title"]),
+        "tags": list(draft["tags"]),
+        "beats": first["beats"],
+        "opening_candidates": first["opening_candidates"],
+        "narrative_format": "narrative",
+        "v3": True,
+        "multipart": True,
+        "total_parts": total,
+        "parts": parts,
+    })
+
+
+def _multipart_first_draft(result: dict | None) -> str:
+    if not result:
+        return ""
+    payload = [{k: p.get(k) for k in ("part", "recap", "script_body", "cliffhanger",
+                                       "question", "beats", "opening_candidates",
+                                       "bg_queries")
+                if p.get(k)} for p in result["parts"]]
+    return ("\nĐÂY LÀ BẢN NHÁP ĐẦU TIÊN (toàn bộ các phần):\n%s\n"
+            "Hãy SỬA bản nháp này theo các chỉ dẫn bên dưới, GIỮ NGUYÊN mọi phần mà "
+            "chỉ dẫn không nhắc tới.\n") % json.dumps(payload, ensure_ascii=False)
+
+
+def build_multipart_prompt(story: dict, total: int, fix_notes: str = "",
+                           first_draft: dict | None = None) -> str:
+    # v2 = v1 + per-part background clip queries (same switch as the single writer).
+    version = "v2" if config_drama.DRAMA_BG_VIDEO_ENABLED else "v1"
+    template = load_prompt("drama", "writer_v3_multipart", version=version)
+    return render(
+        template,
+        PARTS=str(total),
+        CLIFF_WORDS=str(config_drama.DRAMA_MULTIPART_CLIFFHANGER_MAX_WORDS),
+        SKELETON=json.dumps(_skeleton_of(story), ensure_ascii=False),
+        COMMENTS=_comments_of(story) or "(không có)",
+        RAW_CONTENT=_body_of(story),
+        FIRST_DRAFT=_multipart_first_draft(first_draft),
+        FIX_NOTES=fix_notes,
+    )
+
+
+def write_story_multipart(story: dict, total: int) -> tuple[str, dict | None]:
+    """Multi-part counterpart of write_story_v3 (same return contract).
+
+    The model writes all `total` parts in one reply; every part is validated and
+    criticised on its own. One part failing validation fails the whole story (no
+    partial result is ever returned). Narrative style only.
+    """
+    notes = ""
+    best = None  # (avg, result, part_scores, fixes)
+    attempts = 2
+    invalid_scripts = 0
+    last_error = ""
+    _LAST_REPLY[0] = ""
+    sid = story.get("id")
+    for attempt in range(attempts):
+        writer_done = False
+        try:
+            prompt = build_multipart_prompt(story, total, notes, best[1] if best else None)
+            draft = _call_model(prompt, config.SONNET_MODEL,
+                                config_drama.DRAMA_V3_MAX_TOKENS * total,
+                                "drama_writer_v3_multipart", sid)
+            result = normalize_multipart(draft, total)
+            writer_done = True
+            part_scores, fixes, picks = [], [], []
+            for p in result["parts"]:
+                scores, idx, part_fixes = critique(p, sid, (p["part"], total))
+                part_scores.append(scores)
+                picks.append(idx)
+                fixes += ["Phần %d: %s" % (p["part"], f) for f in part_fixes]
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Story %s multipart attempt %d failed: %s", sid, attempt + 1, e)
+            if isinstance(e, ValueError) and not writer_done:
+                invalid_scripts += 1
+                last_error = str(e)
+            if best is None:
+                notes = "\nLần trước bị lỗi: %s. Sửa lại.\n" % e
+            continue
+        avg = sum(_avg(s) for s in part_scores) / len(part_scores)
+        first = result["parts"][0]
+        first["hook"] = first["opening_candidates"][picks[0]]["text"]
+        result["hook"] = first["hook"]
+        cand = (avg, result, part_scores, fixes[:3])
+        if best is None:
+            best = cand
+            notes = _fix_notes(cand[3])
+        elif avg > best[0]:
+            best = cand
+        else:
+            logger.warning("Story %s multipart rewrite rejected: average %.2f not higher "
+                           "than kept %.2f", sid, avg, best[0])
+    if best is None:
+        if invalid_scripts == attempts:
+            logger.info("Story %s multipart never produced valid parts: needs_review", sid)
+            return "needs_review", {
+                "_rewrite_error": "model replied but no valid multipart script: %s" % last_error,
+                "_raw_reply": _LAST_REPLY[0][:RAW_REPLY_CHARS],
+                "v3": True,
+            }
+        logger.info("Story %s multipart left pending after technical failure", sid)
+        return "retry", None
+    avg, result, part_scores, kept_fixes = best
+    result["critic_scores"] = part_scores
+    result["critic_fixes"] = kept_fixes
+    threshold = config_drama.DRAMA_V3_DROP_THRESHOLD
+    if threshold > 0 and avg < threshold:
+        logger.info("Story %s multipart below drop threshold (%.2f<%.2f): needs_review",
+                    sid, avg, threshold)
         return "needs_review", result
     return "approved", result
