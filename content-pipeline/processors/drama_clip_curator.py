@@ -115,8 +115,8 @@ def _usd(input_tokens: int, output_tokens: int) -> float:
     """USD at the shared price table's rate for the scoring model."""
     from analytics.pricing import cost_usd
     cost = cost_usd(config.HAIKU_MODEL, input_tokens, output_tokens)
-    if cost is None:  # model missing from the table: assume an expensive one
-        cost = (input_tokens * 1.0 + output_tokens * 5.0) / 1_000_000
+    if cost is None:  # model missing from the table: assume a more expensive Haiku
+        cost = cost_usd("claude-haiku-4-5", input_tokens, output_tokens)
     return cost
 
 

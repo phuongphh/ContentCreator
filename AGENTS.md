@@ -62,9 +62,11 @@ Module khác: tìm `tests/test_<tên module>.py`.
    `tests/test_migrate.py` chạy down rồi up lại. Số NNN tiếp theo số lớn nhất đang có.
 6. **Prompt** nằm ở `prompts/<module>/<tên>.<version>.txt`, nạp qua
    `processors.prompt_loader.load_prompt`. Đổi prompt = thêm file version mới, không sửa
-   file version cũ.
+   file version cũ. CI so với nhánh gốc và báo đỏ khi một version đã phát hành bị sửa hay xoá.
 7. **Gọi Claude** qua `claude_compat` (`request_options`, `reply_text`), không đọc
-   `content[0].text`. Ghi token qua `processors.ai_usage.log_token_usage`.
+   `content[0].text`. Ghi token qua `processors.ai_usage.log_token_usage`. Quy token ra USD
+   chỉ bằng `analytics.pricing.cost_usd`; không tự ghi giá model ở code hay biến cấu hình
+   khác (`tests/test_model_prices.py` chặn). Giá bạn nhớ có thể đã cũ.
 8. **Trạng thái story** (`stories.status`) chỉ cập nhật qua `storage.stories.update_status`
    với field trong allowlist của nó.
 9. Chỉ dùng thư viện chuẩn và các gói đã có trong `requirements.txt`. Không thêm dependency.
