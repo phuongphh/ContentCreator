@@ -563,6 +563,89 @@ def _try_clip_segment(query, duration, width, height, seg_path, overlay_png,
         return False
 
 
+def build_clip_montage_command(pieces: list[tuple[str, float]], width: int, height: int,
+                               output_path: str) -> list[str]:
+    """ffmpeg command joining several different clips (path, seconds) into one
+    silent, frame-filling video used as a long scene's background."""
+    cmd = ["ffmpeg", "-y"]
+    chains = []
+    for k, (path, seconds) in enumerate(pieces):
+        cmd += ["-i", path]
+        chains.append(
+            f"[{k}:v]trim=duration={seconds:.3f},setpts=PTS-STARTPTS,"
+            f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+            f"crop={width}:{height},setsar=1,fps={_SCENE_FPS}[v{k}]")
+    joined = "".join(f"[v{k}]" for k in range(len(pieces)))
+    chains.append(f"{joined}concat=n={len(pieces)}:v=1:a=0[vout]")
+    cmd += ["-filter_complex", ";".join(chains), "-map", "[vout]", "-an",
+            "-c:v", "libx264", "-preset", "medium", "-crf", "23",
+            "-pix_fmt", "yuv420p", output_path]
+    return cmd
+
+
+def _as_phrase_list(value) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, (list, tuple)):
+        return [v for v in value if isinstance(v, str) and v.strip()]
+    return []
+
+
+def _try_curated_segment(index, scene_type, queries, context, duration, width, height,
+                         seg_path, overlay_png, timed_overlays, fill, clip_ctx) -> bool:
+    """Curated clip(s) for one scene; fills the report entry. False = photo path."""
+    entry = {"scene": index, "type": scene_type, "source": "photo",
+             "queries": list(queries), "clips": [], "reason": ""}
+    clip_ctx["report"]["scenes"].append(entry)
+    remaining = clip_ctx["state"]["remaining"]
+    try:
+        if not queries:
+            entry["reason"] = "no search phrase"
+            return False
+        outcome = clip_ctx["curator"].curate_scene(queries, context, duration)
+        picks = outcome["clips"]
+        entry["reason"] = outcome["reason"]
+        if not picks:
+            return False
+        left = remaining()
+        if left <= 0:
+            entry["reason"] = "time budget spent before render"
+            return False
+        source = picks[0]["path"]
+        if len(picks) > 1:
+            pieces, need = [], duration
+            for p in picks:
+                if need <= 0:
+                    break
+                seconds = min(p["duration"], need)
+                pieces.append((p["path"], seconds))
+                need -= seconds
+            source = os.path.join(os.path.dirname(seg_path), f"montage_{index}.mp4")
+            if _run_ffmpeg(build_clip_montage_command(pieces, width, height, source),
+                           source, timeout=left) is None:
+                entry["reason"] = "montage render failed"
+                return False
+            left = remaining()
+            if left <= 0:
+                entry["reason"] = "time budget spent before render"
+                return False
+        cmd = build_scene_segment_command(
+            source, False, duration, width, height, seg_path,
+            overlay_png=overlay_png, fill=fill, darken=True,
+            timed_overlays=timed_overlays, is_video=True)
+        if _run_ffmpeg(cmd, seg_path, timeout=left) is None:
+            entry["reason"] = "clip render failed"
+            return False
+        entry["source"] = "clip"
+        entry["clips"] = [{"id": p["id"], "score": p["score"], "reason": p["reason"]}
+                          for p in picks]
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Curated clip scene failed (%s) — photo fallback", e)
+        entry["reason"] = f"error: {type(e).__name__}"
+        return False
+
+
 def build_drama_scene_reel(
     template: dict,
     total_duration: float,
@@ -578,12 +661,21 @@ def build_drama_scene_reel(
     clip_finder=None,
     clock=None,
     probe_duration=None,
+    scene_contexts: list[str] | None = None,
+    curate_clips: bool = False,
+    curator=None,
+    report: dict | None = None,
 ) -> str | None:
     """Render every scene as its own segment and concat them into one reel.
 
     `scene_queries` (one phrase or None per scene) switches on the clip
     background experiment: each scene tries a stock clip for its own phrase and
     falls back to the normal photo path on any failure. None = unchanged.
+
+    With `curate_clips` (or an injected `curator`) each scene instead gets 0-3
+    phrases, candidates are scored from stills against `scene_contexts[i]`, and
+    2-3 different passing clips can cover a long scene. `report` (a dict) is
+    filled with per-scene outcomes and the real clip-scene count.
 
     Returns the reel's path, or None on failure.
     """
@@ -606,6 +698,15 @@ def build_drama_scene_reel(
                       "max_downloads": config_drama.DRAMA_BG_VIDEO_MAX_DOWNLOADS,
                       "remaining": lambda: budget - (clock() - start)},
         }
+        if curate_clips or curator is not None:
+            if report is None:
+                report = {}
+            report.setdefault("scenes", [])
+            if curator is None:
+                from processors.drama_clip_curator import ClipCurator
+                curator = ClipCurator(clip_ctx["state"], probe=probe_duration)
+            clip_ctx["curator"] = curator
+            clip_ctx["report"] = report
     if dialogue_turns and len(dialogue_turns) != len(dialogue_timeline or []):
         logger.error("Dialogue turns and audio timeline are inconsistent")
         return None
@@ -642,7 +743,16 @@ def build_drama_scene_reel(
         if clip_ctx is not None:
             query = scene_queries[i] if i < len(scene_queries) else None
             clip_seg = os.path.join(tmpdir, f"scene_{i}.mp4")
-            if _try_clip_segment(query, duration, width, height, clip_seg,
+            if "curator" in clip_ctx:
+                context = (scene_contexts[i] if scene_contexts and i < len(scene_contexts)
+                           else "")
+                if _try_curated_segment(i, scene["type"], _as_phrase_list(query),
+                                        context or "", duration, width, height,
+                                        clip_seg, overlay_png, timed_overlays, fill,
+                                        clip_ctx):
+                    segment_paths.append(clip_seg)
+                    continue
+            elif _try_clip_segment(query, duration, width, height, clip_seg,
                                  overlay_png, timed_overlays, fill, clip_ctx):
                 segment_paths.append(clip_seg)
                 continue
@@ -672,6 +782,14 @@ def build_drama_scene_reel(
             return None
         segment_paths.append(seg_path)
 
+    if clip_ctx is not None and "report" in clip_ctx:
+        from processors.drama_clip_curator import summarize_report
+        rep = summarize_report(clip_ctx["report"])
+        rep["scoring_cost_usd"] = round(clip_ctx["curator"].spent, 6)
+        rep["scoring_calls"] = clip_ctx["curator"].calls
+        logger.info("Clip scenes: %d/%d (scoring $%.4f)", rep["clip_scenes"],
+                    rep["scenes_total"], rep["scoring_cost_usd"])
+
     concat_path = os.path.join(tmpdir, "scenes.concat")
     _write_scene_concat_playlist(segment_paths, concat_path)
     reel_path = os.path.join(tmpdir, "scene_reel.mp4")
@@ -691,6 +809,9 @@ def compose_drama_video(
     dialogue_turns: list[dict] | None = None,
     dialogue_timeline: list[tuple[float, float]] | None = None,
     scene_queries: list[str | None] | None = None,
+    scene_contexts: list[str] | None = None,
+    curate_clips: bool = False,
+    bg_report: dict | None = None,
 ) -> str | None:
     """Compose a full Drama video: multi-scene reel + audio + subtitles.
 
@@ -723,6 +844,9 @@ def compose_drama_video(
         reel_kwargs = {}
         if scene_queries is not None:
             reel_kwargs["scene_queries"] = scene_queries
+            if curate_clips:
+                reel_kwargs.update(curate_clips=True, scene_contexts=scene_contexts,
+                                   report=bg_report)
         reel = build_drama_scene_reel(
             template, audio_duration, width, height, tmpdir,
             thumbnail_prompt=thumbnail_prompt, lower_third=lower_third,
@@ -730,6 +854,9 @@ def compose_drama_video(
             dialogue_timeline=dialogue_timeline, **reel_kwargs,
         )
         if reel is None:
+            if bg_report is not None:  # no scene reel shipped: nothing was a clip scene
+                bg_report["scenes"] = []
+                bg_report["reel_failed"] = True
             if dialogue_turns:
                 return None  # A plain reel would omit required speaker labels.
             logger.warning("Scene reel failed — falling back to plain background compose")

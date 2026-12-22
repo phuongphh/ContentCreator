@@ -762,12 +762,18 @@ def _render_story(story: dict, part: tuple[int, int] | None = None) -> int | Non
     from video.drama_composer import compose_drama_video
     video_path = os.path.join(base_dir, f"video_{video_id}.mp4")
     compose_extra = {}
+    bg_report: dict | None = None
     if bg_arm == "clip":
-        from processors.drama_bg_queries import scene_queries
+        from processors.drama_bg_queries import scene_contexts, scene_query_sets
         from video.templates import load_template
         template = load_template("drama", "shorts")
-        compose_extra["scene_queries"] = scene_queries(
-            template["scenes"], rewrite.get("bg_queries"))
+        bg_report = {"assigned_arm": bg_arm}
+        compose_extra.update(
+            scene_queries=scene_query_sets(template["scenes"], rewrite.get("bg_queries")),
+            scene_contexts=scene_contexts(template["scenes"], rewrite.get("beats")),
+            curate_clips=True,
+            bg_report=bg_report,
+        )
     if not compose_drama_video(
         audio_path, srt_path if burn else None, video_path,
         thumbnail_prompt=rewrite.get("thumbnail_prompt"),
@@ -782,6 +788,12 @@ def _render_story(story: dict, part: tuple[int, int] | None = None) -> int | Non
     update_video_paths(video_id, audio_path=audio_path, subtitle_path=srt_path,
                        video_path=video_path)
     set_video_subtitles_burned(video_id, burn)
+    if bg_report is not None:
+        from processors.drama_clip_curator import save_report
+        bg_report.setdefault("scenes", [])
+        save_report(video_path, bg_report)  # best-effort: records what really ran
+        logger.info("Video %d clip scenes: %s/%s", video_id,
+                    bg_report.get("clip_scenes"), bg_report.get("scenes_total"))
 
     # Thumbnail (best-effort): tái dùng illustration đã cache cho scene đầu —
     # cùng (prompt, index=0) nên thường là cache hit, không tốn thêm API call.

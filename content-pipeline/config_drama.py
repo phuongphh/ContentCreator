@@ -48,7 +48,18 @@ DRAMA_MULTIPART_TEASER = os.getenv(
 # "photo" arm. Every clip scene falls back to the photo path on any failure.
 DRAMA_BG_VIDEO_ENABLED = os.getenv("DRAMA_BG_VIDEO_ENABLED", "0") == "1"
 # Hard ceiling of NEW clip downloads per video (cache hits are free).
-DRAMA_BG_VIDEO_MAX_DOWNLOADS = max(0, int(os.getenv("DRAMA_BG_VIDEO_MAX_DOWNLOADS", "5")))
+DRAMA_BG_VIDEO_MAX_DOWNLOADS = max(0, int(os.getenv("DRAMA_BG_VIDEO_MAX_DOWNLOADS", "10")))
 # Wall-clock budget for all clip lookup/download/render work in one video; once
 # spent, remaining scenes use photos. Kept under the 120 s allowed overhead.
 DRAMA_BG_VIDEO_TIME_BUDGET_SECONDS = float(os.getenv("DRAMA_BG_VIDEO_TIME_BUDGET_SECONDS", "90"))
+# Clip curation (look at stills before choosing): candidates per scene, stills
+# per candidate, minimum score (0-10), and the per-video scoring cost target.
+DRAMA_BG_VIDEO_CANDIDATES = max(1, int(os.getenv("DRAMA_BG_VIDEO_CANDIDATES", "12")))
+DRAMA_BG_VIDEO_FRAMES = max(1, int(os.getenv("DRAMA_BG_VIDEO_FRAMES", "3")))
+DRAMA_BG_VIDEO_MIN_SCORE = float(os.getenv("DRAMA_BG_VIDEO_MIN_SCORE", "6"))
+DRAMA_BG_VIDEO_SCORING_BUDGET_USD = float(os.getenv("DRAMA_BG_VIDEO_SCORING_BUDGET_USD", "0.02"))
+# Conservative Haiku price estimates (USD per million tokens) and tokens per
+# still image — used to refuse a scoring call that would overshoot the budget.
+DRAMA_BG_VIDEO_PRICE_IN_PER_MTOK = float(os.getenv("DRAMA_BG_VIDEO_PRICE_IN_PER_MTOK", "1.0"))
+DRAMA_BG_VIDEO_PRICE_OUT_PER_MTOK = float(os.getenv("DRAMA_BG_VIDEO_PRICE_OUT_PER_MTOK", "5.0"))
+DRAMA_BG_VIDEO_TOKENS_PER_IMAGE = int(os.getenv("DRAMA_BG_VIDEO_TOKENS_PER_IMAGE", "350"))
