@@ -37,6 +37,11 @@ MIN_CLIP_SECONDS = 2.0
 STILL_MAX_SIZE = (360, 640)
 STILL_FETCH_SECONDS = 8.0
 MAX_STILL_BYTES = 10 * 1024 * 1024
+# Reply size per clip. A verdict with a Vietnamese reason took ~100-110 tokens on
+# real clips, so the ceiling is far above that: a reply cut mid-JSON loses the
+# whole scene, while unused tokens cost nothing.
+REPLY_TOKENS_PER_CLIP = 110
+MAX_REPLY_TOKENS_PER_CLIP = 300
 REPORT_SUFFIX = ".bg_report.json"
 
 # The three independent reject questions (JSON key -> meaning).
@@ -106,7 +111,7 @@ def is_eligible(verdict: dict | None, min_score: float) -> bool:
 
 def build_prompt(context: str, queries: list[str]) -> str:
     from processors.prompt_loader import load_prompt, render
-    return render(load_prompt("drama", "clip_scorer", version="v1"),
+    return render(load_prompt("drama", "clip_scorer", version="v2"),
                   CONTEXT=context or "(không có mô tả; dựa vào cụm tìm)",
                   QUERIES="; ".join(queries))
 
@@ -124,7 +129,7 @@ def estimate_cost(n_clips: int, frames_per_clip: int, prompt_chars: int = 900) -
     """Upper-ish USD estimate of scoring *n_clips* in one call."""
     in_tokens = n_clips * frames_per_clip * config_drama.DRAMA_BG_VIDEO_TOKENS_PER_IMAGE
     in_tokens += prompt_chars // 3 + 20 * n_clips
-    return _usd(in_tokens, 80 * n_clips + 30)
+    return _usd(in_tokens, REPLY_TOKENS_PER_CLIP * n_clips + 30)
 
 
 def _shrink_still(raw: bytes) -> str:
@@ -197,9 +202,11 @@ def haiku_scorer(cands: list[dict], context: str, queries: list[str],
     message = client.messages.create(
         model=model,
         **claude_compat.request_options(model),
-        max_tokens=100 * len(cands) + 100,
+        max_tokens=MAX_REPLY_TOKENS_PER_CLIP * len(cands) + 300,
         messages=[{"role": "user", "content": content}],
     )
+    if getattr(message, "stop_reason", None) == "max_tokens":
+        logger.warning("Clip scoring reply was cut at max_tokens (%d clips)", len(cands))
     try:
         from processors.ai_usage import log_token_usage
         log_token_usage("drama_clip_curator", None, message, ref_type=None)
