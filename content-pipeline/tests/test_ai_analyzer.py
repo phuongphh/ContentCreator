@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -108,6 +109,34 @@ class TestAnalyzeArticlePrompt(AnalyzerTestBase):
         with patch.object(analyzer.anthropic, "Anthropic", return_value=client):
             self.assertIsNone(analyzer.analyze_article(BODY, title="T"))
         self.assertEqual(client.messages.create.call_count, 3)
+
+    @staticmethod
+    def _model_writing(reply, needed):
+        """Client whose reply takes *needed* tokens and is cut at a lower max_tokens."""
+        def create(**kwargs):
+            cut = kwargs["max_tokens"] < needed
+            text = reply[:len(reply) // 2] if cut else reply
+            return SimpleNamespace(
+                content=[SimpleNamespace(type="text", text=text)],
+                stop_reason="max_tokens" if cut else "end_turn",
+                usage=SimpleNamespace(input_tokens=600, output_tokens=min(needed, kwargs["max_tokens"])))
+        client = MagicMock()
+        client.messages.create.side_effect = create
+        return client
+
+    def test_sonnet_5_length_brief_fits_first_time(self):
+        """Regression 23/12/2026: trần 1000 cắt giữa JSON, 27/28 lượt gọi hỏng."""
+        client = self._model_writing('{"category": "news", "urgency": "this_week"}', needed=1600)
+        with patch.object(analyzer.anthropic, "Anthropic", return_value=client):
+            self.assertEqual(analyzer.analyze_article(BODY, title="T")["category"], "news")
+        self.assertEqual(client.messages.create.call_count, 1)
+
+    def test_cut_reply_is_retried_with_more_room(self):
+        client = self._model_writing('{"category": "news"}', needed=analyzer.MAX_REPLY_TOKENS + 1)
+        with patch.object(analyzer.anthropic, "Anthropic", return_value=client):
+            self.assertIsNotNone(analyzer.analyze_article(BODY, title="T"))
+        limits = [c.kwargs["max_tokens"] for c in client.messages.create.call_args_list]
+        self.assertEqual(limits, [analyzer.MAX_REPLY_TOKENS, analyzer.MAX_REPLY_TOKENS * 2])
 
 
 class TestAnalyzeTopArticles(AnalyzerTestBase):
