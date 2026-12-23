@@ -37,7 +37,7 @@ python -m analytics.experiment_compare thumbnail_style_v1 --metric retention_50_
 | | |
 |---|---|
 | `experiment_id` | `thumbnail_style_v1` |
-| Arm A | Thumbnail = ảnh minh hoạ AI (Replicate illustration) |
+| Arm A | Thumbnail = ảnh minh hoạ AI (nguồn Replicate đã ngừng dùng 21/12/2026) |
 | Arm B | Thumbnail = text overlay lớn phong cách "reaction/drama" |
 | Giả thuyết | Text overlay CTR cao hơn với khán giả lướt feed |
 | Metric chính | `views` (proxy CTR khi impressions ngang nhau), phụ: `retention_50_pct` |

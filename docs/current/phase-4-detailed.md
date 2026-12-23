@@ -124,7 +124,7 @@ DRAMA_SHORTS_TEMPLATE = {
 }
 ```
 
-**AI illustration:** thay vì Pexels stock (không phù hợp drama), dùng prompt từ `rewritten_content.thumbnail_prompt` đẩy qua API ảnh AI (Replicate/Ideogram). Tạo 3 ảnh khác góc cho 3 scene khác nhau, cache.
+**AI illustration:** thay vì Pexels stock (không phù hợp drama), dùng prompt từ `rewritten_content.thumbnail_prompt` đẩy qua API ảnh AI. **Đã bỏ (21/12/2026):** nay dùng ảnh Pexels khác nhau cho từng scene, hết ảnh mới xoay vòng, không còn ảnh thì dùng màu nền.
 
 **Lower third:** overlay PNG transparent với tên nhân vật + nhãn ("Mẹ chồng", "Hàng xóm"). Dùng FFmpeg `overlay` filter.
 
@@ -160,7 +160,7 @@ AI_SHORTS_TEMPLATE = {
 ## 5. Rủi ro & cảnh báo
 
 - **TTS giọng giật/robot:** test kỹ giọng, đặc biệt với từ Hán Việt và tên riêng. ElevenLabs v2 Vietnamese đôi khi đọc sai dấu. Có thể cần phonetic preprocessing trong `text_preprocessor.py`.
-- **AI image cost trượt:** Mỗi video drama 3 ảnh × $0.04 = $0.12 (Replicate Flux). 30 video/ngày × 30 = ~$108. Cần cache theo theme và thumbnail tương đồng. Dùng style consistent (1 LoRA/preset cố định).
+- **AI image cost trượt:** không còn áp dụng — ảnh minh hoạ AI đã bỏ (21/12/2026), ảnh nền lấy từ Pexels.
 - **FFmpeg memory peak:** Render 9:16 với 6 scene + overlay có thể dùng 4–6 GB RAM. Mac Mini 24GB ổn nhưng cần queue tuần tự (không parallel).
 - **Bản quyền nhạc:** `tense_minimal_loop.mp3` phải royalty-free. Mua 1 bundle Epidemic Sound hoặc dùng YouTube Audio Library.
 

@@ -16,7 +16,7 @@
         <string>video.asset_key_health</string>
     </array>
 
-    <!-- Follow-up #94: kiểm tra API key Pexels/Replicate mỗi sáng 08:10 (sau
+    <!-- Follow-up #94: kiểm tra API key Pexels mỗi sáng 08:10 (sau
          token-health 08:00) và alert Telegram nếu key hỏng/thiếu. Module tự bound
          thời gian bằng socket timeout nên không cần timeout cứng. -->
     <key>StartCalendarInterval</key>

@@ -99,7 +99,7 @@ TELEGRAM_RETRY_BUDGET = float(os.getenv("TELEGRAM_RETRY_BUDGET", "90"))
 
 # --- HTTP User-Agent dùng chung (issue #97) ---
 # Cloudflare chặn User-Agent mặc định "Python-urllib/3.x" của urllib (error
-# code 1010) → Pexels/Replicate trả 403 dù key hoàn toàn đúng. MỌI request
+# code 1010) → Pexels trả 403 dù key hoàn toàn đúng. MỌI request
 # urllib tới các API sau CDN/WAF phải gửi UA này thay vì để urllib tự điền.
 # (Lemmy có UA riêng — LEMMY_USER_AGENT bên dưới, không dùng chung cái này.)
 HTTP_USER_AGENT = os.getenv(
@@ -180,16 +180,6 @@ TTS_POLL_TIMEOUT = int(os.getenv("TTS_POLL_TIMEOUT", "600"))       # max total w
 TTS_POLL_MAX_FAILURES = int(os.getenv("TTS_POLL_MAX_FAILURES", "3"))  # consecutive poll errors before failover
 PEXELS_API_KEY = os.getenv("PEXELS_API_KEY", "")     # Free API key from pexels.com/api
 
-# --- AI illustration generation (Phase 4 — Drama Visual Assets) ---
-# Replaces Pexels stock footage for Drama scenes (stock clips don't fit drama
-# story illustration well) via Replicate's prediction API. Optional: with no
-# token configured, video/image_generator.py returns None and the composer
-# falls back to a solid/gradient background — never a hard failure.
-REPLICATE_API_TOKEN = os.getenv("REPLICATE_API_TOKEN", "")
-# Model version hash to run (see replicate.com/<model>/versions). Left empty
-# by default — pick and pin a specific image model/version before enabling.
-REPLICATE_MODEL_VERSION = os.getenv("REPLICATE_MODEL_VERSION", "")
-
 # Video output
 # Bulk data follows CONTENT_DATA_DIR in Production (see runtime_mode.data_path); DB rows keep
 # absolute paths, so after changing it run `python -m storage.relocate_paths`.
@@ -230,7 +220,7 @@ DRAMA_VIDEOS_PER_RUN = int(os.getenv("DRAMA_VIDEOS_PER_RUN", "1"))
 # Queue là bảo hiểm cho ngày pipeline lỗi (HF/Lemmy sập, TTS chết, token thu
 # hồi) — nên KHÔNG bỏ, nhưng phải có TRẦN: queue 30 ngày nghĩa là sửa prompt
 # hôm nay 1 tháng sau mới lên sóng, vòng phản hồi analytics (Phase 6) dài 1
-# tháng, và tiền TTS/Replicate/disk bị tiêu trước cả tháng.
+# tháng, và tiền TTS/disk bị tiêu trước cả tháng.
 # Buffer nằm ở tầng RẺ NHẤT: story 'approved' tích trong bảng `stories` (chỉ
 # tốn vài dòng DB), còn video render (TTS + ảnh + ~50MB/file) chỉ đủ lấp trần
 # này. Drama là nội dung evergreen nên đệm dài hơn track AI (tin AI cũ 1 tuần
@@ -307,7 +297,7 @@ POST_AUTH_RETRY_DELAY_MINUTES = int(os.getenv("POST_AUTH_RETRY_DELAY_MINUTES", "
 
 # --- Media asset API key health check (follow-up #94) ---
 # Giám sát API key TĨNH của nhà cung cấp asset video: Pexels (nền b-roll, dùng
-# cả 2 track) và Replicate (minh hoạ AI, chỉ track Drama). Khác token YouTube:
+# cả 2 track). Khác token YouTube:
 # đây là key bearer tĩnh (không refresh), nên video/asset_key_health.py chỉ gọi
 # 1 request xác thực nhẹ (200 = ok, 401/403 = key hỏng) — cùng tinh thần
 # fail-fast + phân biệt lỗi cứng/tạm thời của token_health.
@@ -383,20 +373,17 @@ VIDEO_MAXRATE_KBPS_SHORT = int(os.getenv("VIDEO_MAXRATE_KBPS_SHORT", "3000"))
 
 
 # --- Drama scene backgrounds (issue #103) ---
-# Số ảnh minh hoạ AI RIÊNG BIỆT tối đa cho một story: scene i dùng variant
-# (i % N) nên 6 scene mặc định chia nhau 3 ảnh — đủ đa dạng mà không nhân
-# chi phí Replicate theo số scene. Variant 0 trùng cache key với thumbnail
-# (main_drama.py dùng index=0) nên 1 call luôn được tái dùng.
+# Số ảnh Pexels RIÊNG BIỆT tối đa cho một story: scene i dùng variant
+# (i % N) khi phải xoay vòng nên 6 scene mặc định chia nhau 3 ảnh.
 DRAMA_ILLUSTRATION_VARIANTS = max(1, int(os.getenv("DRAMA_ILLUSTRATION_VARIANTS", "3")))
 # Hiệu ứng zoom chậm (Ken Burns) trên các scene nền ảnh tĩnh — đỡ cảm giác
 # "đứng hình". 0 = ảnh tĩnh như cũ (và composer tự retry static nếu render
 # motion lỗi, không bao giờ chặn video).
 DRAMA_SCENE_MOTION = os.getenv("DRAMA_SCENE_MOTION", "1") == "1"
-# Tầng ảnh dự phòng bằng Pexels PHOTO khi Replicate không sinh được ảnh AI và
-# story chưa có ảnh cache (chủ kênh 07/2026: mọi scene drama phải là ẢNH, không
-# chấp nhận nền màu đơn sắc). Search theo chính thumbnail_prompt (tiếng Anh);
-# prompt quá đặc thù không ra kết quả thì thử query mood chung. Chỉ khi CẢ
-# Replicate lẫn Pexels đều bất khả dụng mới còn thấy màu fallback.
+# Ảnh nền bằng Pexels PHOTO (chủ kênh 07/2026: mọi scene drama phải là ẢNH,
+# không chấp nhận nền màu đơn sắc). Search theo chính thumbnail_prompt (tiếng
+# Anh); prompt quá đặc thù không ra kết quả thì thử query mood chung. Chỉ khi
+# Pexels không có ảnh nào mới còn thấy màu fallback.
 DRAMA_PHOTO_FALLBACK_ENABLED = os.getenv("DRAMA_PHOTO_FALLBACK_ENABLED", "1") == "1"
 DRAMA_PHOTO_GENERIC_QUERY = os.getenv("DRAMA_PHOTO_GENERIC_QUERY",
                                       "dramatic cinematic mood dark")

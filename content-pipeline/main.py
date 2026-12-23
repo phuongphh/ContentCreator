@@ -144,7 +144,7 @@ def run_pipeline(force_video: str | None = None):
     except Exception as e:
         logger.warning("Token health check failed (non-fatal): %s", e)
 
-    # Watchdog follow-up #94: kiểm tra API key asset (Pexels/Replicate) — key
+    # Watchdog follow-up #94: kiểm tra API key asset (Pexels) — key
     # Pexels hỏng làm mọi video mới dùng lại nền cache CŨ mà không crash, tụt chất
     # lượng âm thầm. Ké trong pipeline (track AI dùng Pexels) + cron riêng 08:10.
     try:

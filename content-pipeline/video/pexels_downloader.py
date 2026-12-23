@@ -400,10 +400,9 @@ def get_photos(query: str, count: int = 3,
                orientation: str = "portrait") -> list[str]:
     """Return up to *count* cached-or-downloaded Pexels PHOTOS for *query*.
 
-    Drama scene fallback (channel-owner request 07/2026): khi Replicate không
-    sinh được ảnh AI và story chưa có ảnh cache, scene từng rơi về màu đơn
-    sắc — chủ kênh muốn MỌI scene đều là ảnh. Ảnh stock Pexels (cùng API key
-    đang dùng cho video nền) là tầng ảnh dự phòng không phụ thuộc Replicate.
+    Drama scene fallback (channel-owner request 07/2026): chủ kênh muốn
+    MỌI scene đều là ảnh, không phải màu đơn sắc. Ảnh stock Pexels (cùng API
+    key đang dùng cho video nền) là nguồn ảnh của scene drama.
 
     Cache-first theo (query, orientation, index) — một story chỉ tốn đúng 1
     search + tối đa *count* download một lần duy nhất; chạy lại là cache hit.

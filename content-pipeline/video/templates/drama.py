@@ -8,20 +8,18 @@ Per-scene ``duration`` is a guideline for the composer (video/drama_composer.py
 scales scenes to fit the actual narration length) — not a hard cut.
 
 ``background`` is a symbolic key the composer resolves:
-- "illustration" / "illustration_dark" — AI-generated (video/image_generator.py),
-  falling back to a gradient/solid color if generation is unavailable.
+- "illustration" / "illustration_dark" — a Pexels stock photo (distinct per
+  scene, rotated once exhausted), falling back to a gradient/solid color if no
+  photo is available.
 - "gradient_warm" / "gradient_cool" / "solid_blue" — plain ffmpeg lavfi sources,
   no external dependency.
 
 Issue #103: originally only 3 of 6 scenes used illustrations (the rest were
-gradients/solids BY DESIGN), and any Replicate failure dropped an illustration
-scene to a solid color — a whole video could end up one AI image + five flat
-color slabs. Now every scene is illustration-first; the old gradient/solid key
-moved to the per-scene ``fallback`` field (used only when no illustration can
-be generated OR reused from cache), so the designed color mood is the LAST
-resort, not the default look. Scene i uses illustration variant
-(i % config.DRAMA_ILLUSTRATION_VARIANTS) — variety without one API call per
-scene.
+gradients/solids BY DESIGN). Now every scene is image-first; the old
+gradient/solid key moved to the per-scene ``fallback`` field (used only when no
+image is available), so the designed color mood is the LAST resort, not the
+default look. When images run out, scene i rotates over the pool by
+(i % config.DRAMA_ILLUSTRATION_VARIANTS).
 """
 
 # Scenes that show the speaker lower-third for dialogue formats.

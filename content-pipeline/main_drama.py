@@ -795,16 +795,6 @@ def _render_story(story: dict, part: tuple[int, int] | None = None) -> int | Non
         logger.info("Video %d clip scenes: %s/%s", video_id,
                     bg_report.get("clip_scenes"), bg_report.get("scenes_total"))
 
-    # Thumbnail (best-effort): tái dùng illustration đã cache cho scene đầu —
-    # cùng (prompt, index=0) nên thường là cache hit, không tốn thêm API call.
-    try:
-        from video.image_generator import generate_illustration
-        thumb = generate_illustration(rewrite.get("thumbnail_prompt", ""), index=0)
-        if thumb:
-            update_video_metadata(video_id, thumbnail_path=thumb)
-    except Exception as e:
-        logger.warning("Thumbnail generation failed (non-fatal): %s", e)
-
     update_video_status(video_id, "ready")
     if part is None or set(range(1, part[1] + 1)) <= (_done_parts(story_id) or set()):
         update_status(story_id, "produced",

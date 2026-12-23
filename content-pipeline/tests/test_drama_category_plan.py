@@ -238,7 +238,6 @@ class TestSummaryAndMetadata(CategoryBase):
              patch("video.tts_client.get_audio_duration", return_value=60.0), \
              patch("video.subtitle_generator.generate_srt", side_effect=fake_srt), \
              patch("video.drama_composer.compose_drama_video", side_effect=fake_compose), \
-             patch("video.image_generator.generate_illustration", return_value=None), \
              patch("notifier.review_bot.auto_dispatch", return_value=True):
             return db.get_video(main_drama._render_story(story))
 
