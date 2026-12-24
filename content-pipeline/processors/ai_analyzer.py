@@ -23,6 +23,11 @@ from storage.database import (
 
 logger = logging.getLogger(__name__)
 
+# Đủ chỗ cho cả brief JSON. Mức cũ 1000 vừa cho Sonnet 4.5, nhưng Sonnet 5.5 viết
+# dài hơn nên bị cắt giữa JSON ở 27/28 lượt gọi (đo ngày 23/12/2026). Chỉ trả tiền
+# cho token thật sự viết ra, nên trần cao không làm tốn thêm.
+MAX_REPLY_TOKENS = 2500
+
 ANALYSIS_PROMPT = """Bạn là chuyên gia content creator về AI tại Việt Nam.
 Phân tích bài viết sau và tạo content brief cho video YouTube/TikTok.
 
@@ -63,16 +68,19 @@ def analyze_article(full_content: str, title: str = "", source: str = "") -> dic
         full_content=full_content[:4000],
     )
 
+    max_tokens = MAX_REPLY_TOKENS
     for attempt in range(3):
+        stop_reason = None
         try:
             message = client.messages.create(
                 model=config.SONNET_MODEL,
                 **claude_compat.request_options(config.SONNET_MODEL),
-                max_tokens=1000,
+                max_tokens=max_tokens,
                 messages=[{"role": "user", "content": prompt}],
             )
             from processors.ai_usage import log_token_usage
             log_token_usage("ai_analyzer", None, message, ref_type="article")
+            stop_reason = getattr(message, "stop_reason", None)
             response_text = claude_compat.reply_text(message)
             # Extract JSON from markdown code blocks or raw text
             json_match = re.search(r'\{.*\}', response_text, re.DOTALL)
@@ -83,7 +91,10 @@ def analyze_article(full_content: str, title: str = "", source: str = "") -> dic
                          result.get("category"), result.get("urgency"))
             return result
         except (json.JSONDecodeError, KeyError, IndexError) as e:
-            logger.warning("Attempt %d: Failed to parse analysis: %s", attempt + 1, e)
+            logger.warning("Attempt %d: Failed to parse analysis (stop_reason=%s, max_tokens=%d): %s",
+                           attempt + 1, stop_reason, max_tokens, e)
+            if stop_reason == "max_tokens":
+                max_tokens *= 2  # gọi lại với cùng trần thì sẽ bị cắt y như cũ
             continue
         except anthropic.RateLimitError:
             import time
