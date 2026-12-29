@@ -137,6 +137,13 @@ class ArcticTests(unittest.TestCase):
         self.assertEqual(ac.check_recovery(), "down")
         self.assertEqual(ac.get_state(ac._OUTAGE_KEY), "2026-12-17")
 
+    def test_empty_first_subreddit_does_not_block_recovery(self):
+        ac.set_state(ac._OUTAGE_KEY, "2026-12-17")
+        config.ARCTIC_SUBREDDITS = ["bbb", "aaa"]  # bbb never has posts
+        net = ac._get = FakeNet()
+        self.assertEqual(ac.check_recovery(), "recovered")
+        self.assertEqual([p["subreddit"] for p in self._posts_calls(net)], ["bbb", "aaa"])
+
     def test_refused_request_stays_a_visible_error(self):
         def refuse(path, params):
             raise ac.ArcticFetchError("HTTP 400", outage=False)

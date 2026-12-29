@@ -209,7 +209,8 @@ def collect_subreddit(subreddit: str, limit: int | None = None) -> int:
 
 
 def check_recovery() -> str | None:
-    """One cheap request, sent only while an outage is recorded.
+    """One cheap request, sent only while an outage is recorded. A subreddit
+    that answers with no posts hands over to the next one.
 
     None = no outage recorded (collect as usual); "down" = still down;
     "recovered" = real posts came back, outage cleared. Raises ArcticFetchError
@@ -220,24 +221,25 @@ def check_recovery() -> str | None:
     since = get_state(_OUTAGE_KEY)
     if not since:
         return None
-    try:
-        data = _get("/api/posts/search", {
-            "subreddit": config.ARCTIC_SUBREDDITS[0], "after": _start_epoch(),
-            "before": int(time.time()) - config.ARCTIC_SETTLE_DAYS * 86400,
-            "limit": 1, "sort": "asc", "fields": _POST_FIELDS,
-        })
-    except ArcticFetchError as e:
-        if not e.outage:
-            raise
-        logger.info("Arctic still down (since %s): %s", since, e)
-        return "down"
-    # An empty archive is not a recovery: this window always holds posts.
-    if not isinstance(data.get("data"), list) or not data["data"]:
-        logger.info("Arctic answers but returns no posts (down since %s)", since)
-        return "down"
-    set_state(_OUTAGE_KEY, "")
-    logger.info("Arctic works again (was down since %s)", since)
-    return "recovered"
+    for sub in config.ARCTIC_SUBREDDITS:
+        try:
+            data = _get("/api/posts/search", {
+                "subreddit": sub, "after": _start_epoch(),
+                "before": int(time.time()) - config.ARCTIC_SETTLE_DAYS * 86400,
+                "limit": 1, "sort": "asc", "fields": _POST_FIELDS,
+            })
+        except ArcticFetchError as e:
+            if not e.outage:
+                raise
+            logger.info("Arctic still down (since %s): %s", since, e)
+            return "down"
+        if isinstance(data.get("data"), list) and data["data"]:
+            set_state(_OUTAGE_KEY, "")
+            logger.info("Arctic works again (was down since %s)", since)
+            return "recovered"
+    # Every subreddit empty: an empty archive is not a recovery.
+    logger.info("Arctic answers but returns no posts (down since %s)", since)
+    return "down"
 
 
 def collect_all_arctic(only_subreddit: str | None = None, limit: int | None = None) -> int:
