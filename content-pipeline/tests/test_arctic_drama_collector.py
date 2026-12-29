@@ -3,6 +3,7 @@ import sys
 import json
 import unittest
 import tempfile
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import config
@@ -109,6 +110,79 @@ class ArcticTests(unittest.TestCase):
         ac._get = FakeNet(fail_subs=("aaa", "bbb"))
         with self.assertRaises(RuntimeError):
             ac.collect_all_arctic()
+
+    def _posts_calls(self, net):
+        return [p for path, p in net.calls if path == "/api/posts/search"]
+
+    def test_no_probe_without_recorded_outage(self):
+        net = ac._get = FakeNet()
+        self.assertIsNone(ac.check_recovery())
+        self.assertEqual(net.calls, [])
+
+    def test_outage_recorded_then_probed_then_recovered(self):
+        net = ac._get = FakeNet(fail_subs=("aaa", "bbb"))
+        with self.assertRaises(ac.ArcticOutageError):
+            ac.collect_all_arctic()
+        net.calls.clear()
+        self.assertEqual(ac.check_recovery(), "down")
+        self.assertEqual(len(net.calls), 1)
+        ac._get = FakeNet()
+        self.assertEqual(ac.check_recovery(), "recovered")
+        self.assertIsNone(ac.check_recovery())
+        self.assertEqual(ac.collect_all_arctic(), 1)
+
+    def test_empty_answer_is_not_a_recovery(self):
+        ac.set_state(ac._OUTAGE_KEY, "2026-12-17")
+        ac._get = lambda path, params: {"data": []}
+        self.assertEqual(ac.check_recovery(), "down")
+        self.assertEqual(ac.get_state(ac._OUTAGE_KEY), "2026-12-17")
+
+    def test_empty_first_subreddit_does_not_block_recovery(self):
+        ac.set_state(ac._OUTAGE_KEY, "2026-12-17")
+        config.ARCTIC_SUBREDDITS = ["bbb", "aaa"]  # bbb never has posts
+        net = ac._get = FakeNet()
+        self.assertEqual(ac.check_recovery(), "recovered")
+        self.assertEqual([p["subreddit"] for p in self._posts_calls(net)], ["bbb", "aaa"])
+
+    def test_refused_request_stays_a_visible_error(self):
+        def refuse(path, params):
+            raise ac.ArcticFetchError("HTTP 400", outage=False)
+        ac._get = refuse
+        with self.assertRaises(RuntimeError) as cm:
+            ac.collect_all_arctic()
+        self.assertNotIsInstance(cm.exception, ac.ArcticOutageError)
+        self.assertFalse(ac.get_state(ac._OUTAGE_KEY))
+        ac.set_state(ac._OUTAGE_KEY, "2026-12-17")
+        with self.assertRaises(ac.ArcticFetchError):
+            ac.check_recovery()
+
+    def test_one_subreddit_by_hand_does_not_record_an_outage(self):
+        ac._get = FakeNet(fail_subs=("aaa",))
+        with self.assertRaises(RuntimeError):
+            ac.collect_all_arctic("aaa")
+        self.assertFalse(ac.get_state(ac._OUTAGE_KEY))
+
+    def test_successful_collect_clears_the_outage(self):
+        ac.set_state(ac._OUTAGE_KEY, "2026-12-17")
+        ac._get = FakeNet()
+        ac.collect_all_arctic()
+        self.assertFalse(ac.get_state(ac._OUTAGE_KEY))
+
+    def test_disabled_source_is_not_probed(self):
+        ac.set_state(ac._OUTAGE_KEY, "2026-12-17")
+        net = ac._get = FakeNet()
+        with mock.patch.object(config, "ARCTIC_ENABLED", False):
+            self.assertIsNone(ac.check_recovery())
+        self.assertEqual(net.calls, [])
+
+    def test_which_http_errors_count_as_outage(self):
+        for code, outage in ((500, True), (503, True), (301, True), (429, True),
+                             (400, False), (404, False)):
+            err = ac.HTTPError("u", code, "x", {}, None)
+            with mock.patch.object(ac, "urlopen", side_effect=err):
+                with self.assertRaises(ac.ArcticFetchError) as cm:
+                    ac._get("/api/posts/search", {})
+            self.assertEqual(cm.exception.outage, outage, code)
 
     def _gsheet(self, status, url_id):
         conn = get_connection()

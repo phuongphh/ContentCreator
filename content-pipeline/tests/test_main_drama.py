@@ -582,6 +582,7 @@ class TestRunDaily(RenderBase):
         p = patch("collectors.arctic_drama_collector.collect_all_arctic",
                   return_value=0)
         p.start()
+        self.arctic_patch = p
         self.addCleanup(p.stop)
 
     def test_rewrite_summary_counts_saved_outcomes_including_parse_failure(self):
@@ -718,6 +719,43 @@ class TestRunDaily(RenderBase):
         self.assertIn("collected", summary)
         self.assertIn("scored", summary)
         self.assertNotIn("collect_score_skipped", summary)
+
+    def _run_collect(self, stock_min=0):
+        with patch.object(main_drama.config, "DRAMA_SCORED_STOCK_MIN", stock_min), \
+             patch.object(main_drama.config, "HF_DRAMA_DAILY_ENABLED", False), \
+             patch.object(main_drama.config, "ARCTIC_ENABLED", True), \
+             patch("collectors.lemmy_drama_collector.collect_all_lemmy", return_value=0), \
+             patch("collectors.gsheet_drama_importer.collect_all_gsheet", return_value=0), \
+             patch("notifier.telegram_bot.send_alert") as send:
+            summary = main_drama.run_daily(steps=["collect"])
+        return summary, send.call_args[0][0]
+
+    def test_arctic_outage_reported_once_then_recovery(self):
+        from collectors import arctic_drama_collector as ac
+        # setUp thay cả collector bằng mock; test này cần hàm thật, chỉ giả mạng.
+        self.arctic_patch.stop()
+        down = ac.ArcticFetchError("HTTP 500")
+        with patch.object(ac, "_get", side_effect=down):
+            summary, text = self._run_collect()
+            self.assertEqual(summary["errors"], [])
+            self.assertIn("Arctic Shift đang hỏng", text)
+        with patch.object(ac, "_get", side_effect=down) as get:
+            summary, text = self._run_collect()
+            self.assertEqual(get.call_count, 1)
+            self.assertEqual(summary["errors"], [])
+            self.assertNotIn("Arctic", text)
+        # Nguồn sống lại đúng ngày kho đủ truyện (bỏ qua thu thập): vẫn phải biết.
+        self._seed_scored(1)
+        with patch.object(ac, "_get", return_value={"data": [{"id": "x"}]}) as get:
+            summary, text = self._run_collect(stock_min=1)
+            self.assertEqual(get.call_count, 1)
+            self.assertIn("collect_score_skipped", summary)
+            self.assertIn("Arctic Shift đã hoạt động lại", text)
+        with patch.object(ac, "collect_all_arctic", return_value=2) as collect:
+            summary, text = self._run_collect()
+            collect.assert_called_once()
+            self.assertEqual(summary["collected"], 2)
+            self.assertNotIn("Arctic", text)
 
     def test_collect_never_calls_reddit(self):
         fake = MagicMock()

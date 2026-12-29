@@ -5,6 +5,10 @@ Arctic Shift drama collector: high-upvote Reddit stories from the public
 Arctic Shift archive API (no key). Per-subreddit resumable cursor stored in
 pipeline_state. Any network/HTTP/JSON failure = skip that subreddit today.
 
+When the whole service is down, the collector remembers it (`arctic_outage_since`)
+and the daily run sends one cheap probe instead of collecting, until it answers
+again (`check_recovery`).
+
 Manual:
     python -m collectors.arctic_drama_collector [--subreddit X] [--limit N]
     python -m collectors.arctic_drama_collector enrich [--apply]
@@ -15,7 +19,7 @@ import json
 import logging
 import re
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -28,7 +32,7 @@ from storage.stories import (
     DuplicateStoryError, dedupe_check, insert_story, update_status,
 )
 from storage.database import get_connection
-from storage.pipeline_state import get_int, set_int
+from storage.pipeline_state import get_int, get_state, set_int, set_state
 from collectors.hf_drama_importer import _compose_raw_content
 
 logger = logging.getLogger(__name__)
@@ -37,10 +41,29 @@ _POST_FIELDS = "id,title,selftext,score,created_utc,num_comments,over_18"
 _REMOVED = {"", "[removed]", "[deleted]"}
 _MIN_COMMENT_CHARS = 40
 _ID_RE = re.compile(r"/comments/([A-Za-z0-9]+)(?:/|$)")
+_OUTAGE_KEY = "arctic_outage_since"  # ISO date, "" = working
 
 
 class ArcticFetchError(Exception):
-    """Network/HTTP/JSON failure talking to Arctic Shift."""
+    """Network/HTTP/JSON failure talking to Arctic Shift.
+
+    `outage` is False when the service answered but refused the request (4xx):
+    waiting does not fix that, so it must stay a visible error.
+    """
+
+    def __init__(self, message: str, outage: bool = True):
+        super().__init__(message)
+        self.outage = outage
+
+
+class ArcticOutageError(RuntimeError):
+    """The whole service is down and the outage has been recorded."""
+
+
+def _is_outage(e: Exception) -> bool:
+    if isinstance(e, HTTPError):
+        return not 400 <= e.code < 500 or e.code in (408, 429)
+    return True
 
 
 def _get(path: str, params: dict) -> dict:
@@ -53,7 +76,7 @@ def _get(path: str, params: dict) -> dict:
             body = resp.read().decode("utf-8", errors="replace")
         data = json.loads(body)
     except (HTTPError, URLError, TimeoutError, OSError, ValueError) as e:
-        raise ArcticFetchError(f"{path}: {e}") from e
+        raise ArcticFetchError(f"{path}: {e}", outage=_is_outage(e)) from e
     if not isinstance(data, dict):
         raise ArcticFetchError(f"{path}: unexpected JSON shape")
     return data
@@ -185,6 +208,40 @@ def collect_subreddit(subreddit: str, limit: int | None = None) -> int:
     return imported
 
 
+def check_recovery() -> str | None:
+    """One cheap request, sent only while an outage is recorded. A subreddit
+    that answers with no posts hands over to the next one.
+
+    None = no outage recorded (collect as usual); "down" = still down;
+    "recovered" = real posts came back, outage cleared. Raises ArcticFetchError
+    when the service answers but refuses the request.
+    """
+    if not config.ARCTIC_ENABLED or not config.ARCTIC_SUBREDDITS:
+        return None
+    since = get_state(_OUTAGE_KEY)
+    if not since:
+        return None
+    for sub in config.ARCTIC_SUBREDDITS:
+        try:
+            data = _get("/api/posts/search", {
+                "subreddit": sub, "after": _start_epoch(),
+                "before": int(time.time()) - config.ARCTIC_SETTLE_DAYS * 86400,
+                "limit": 1, "sort": "asc", "fields": _POST_FIELDS,
+            })
+        except ArcticFetchError as e:
+            if not e.outage:
+                raise
+            logger.info("Arctic still down (since %s): %s", since, e)
+            return "down"
+        if isinstance(data.get("data"), list) and data["data"]:
+            set_state(_OUTAGE_KEY, "")
+            logger.info("Arctic works again (was down since %s)", since)
+            return "recovered"
+    # Every subreddit empty: an empty archive is not a recovery.
+    logger.info("Arctic answers but returns no posts (down since %s)", since)
+    return "down"
+
+
 def collect_all_arctic(only_subreddit: str | None = None, limit: int | None = None) -> int:
     if not config.ARCTIC_ENABLED:
         logger.info("Arctic collector disabled (ARCTIC_ENABLED=0)")
@@ -192,6 +249,7 @@ def collect_all_arctic(only_subreddit: str | None = None, limit: int | None = No
     subs = [only_subreddit] if only_subreddit else list(config.ARCTIC_SUBREDDITS)
     total = 0
     ok = 0
+    outages = 0
     errors = []
     for sub in subs:
         try:
@@ -200,12 +258,20 @@ def collect_all_arctic(only_subreddit: str | None = None, limit: int | None = No
         except ArcticFetchError as e:
             logger.warning("Arctic r/%s skipped today: %s", sub, e)
             errors.append(f"{sub}: {e}")
+            outages += e.outage
         except Exception as e:
             logger.warning("Arctic r/%s unexpected error, skipped: %s", sub, e)
             errors.append(f"{sub}: {e}")
     if subs and ok == 0:
-        raise RuntimeError("Arctic: every subreddit failed: " + "; ".join(errors))
+        message = "Arctic: every subreddit failed: " + "; ".join(errors)
+        # One hand-picked subreddit failing says nothing about the service.
+        if outages == len(subs) and not only_subreddit:
+            set_state(_OUTAGE_KEY, get_state(_OUTAGE_KEY) or date.today().isoformat())
+            raise ArcticOutageError(message)
+        raise RuntimeError(message)
     if ok:
+        if get_state(_OUTAGE_KEY):
+            set_state(_OUTAGE_KEY, "")
         try:
             from storage.collector_health import record_success
             record_success("arctic")
