@@ -21,6 +21,7 @@ import logging
 import os
 import json
 import subprocess
+import threading
 from datetime import datetime, timedelta
 
 import sys
@@ -42,6 +43,29 @@ STATE_FILE = state_path(
     os.path.join(os.path.dirname(__file__), "..", "storage", "drama_covers.json"))
 COVER_DIR = data_path(
     "covers", os.path.join(os.path.dirname(__file__), "..", "video", "assets", "covers"))
+
+
+_STATE_LOCK = threading.RLock()
+
+
+def _story_prompt(video: dict) -> str:
+    """thumbnail_prompt of the associated story (stored in rewritten_content JSON)."""
+    direct = (video.get("thumbnail_prompt") or "").strip()
+    if direct:
+        return direct
+    try:
+        if not video.get("story_id"):
+            return ""
+        from storage.stories import get_story
+        story = get_story(video["story_id"]) or {}
+        data = story.get("rewritten_content")
+        if isinstance(data, str):
+            data = json.loads(data)
+        if isinstance(data, dict):
+            return str(data.get("thumbnail_prompt") or "").strip()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Story prompt lookup failed (non-fatal): %s", e)
+    return ""
 
 
 def enabled() -> bool:
@@ -85,9 +109,10 @@ def mark_eligible(video: dict, channel_key: str) -> bool:
     try:
         if (video.get("track") or "drama") != "drama":
             return False
-        state = load_state()
-        state["eligible"][str(video["id"])] = True
-        save_state(state)
+        with _STATE_LOCK:
+            state = load_state()
+            state["eligible"][str(video["id"])] = True
+            save_state(state)
         return True
     except Exception as e:  # noqa: BLE001
         logger.warning("Cover eligibility mark failed (non-fatal): %s", e)
@@ -101,20 +126,21 @@ def on_published(video_id: int, channel_key: str, youtube_video_id: str | None,
         return False
     try:
         now = now or datetime.now()
-        state = load_state()
-        if not state["eligible"].get(str(video_id)):
-            return False  # queued before the flag was on -> never backfilled
         from storage.database import get_video
         video = get_video(video_id) or {"id": video_id}
-        if youtube_video_id in state["videos"]:
-            return False
-        state["videos"][youtube_video_id] = {
-            "video_id": video["id"], "channel_key": channel_key,
-            "story_id": video.get("story_id"), "status": "pending",
-            "published_at": now.isoformat(timespec="seconds"),
-            "attempts": 0, "last_error": None, "cover_path": None,
-        }
-        save_state(state)
+        with _STATE_LOCK:
+            state = load_state()
+            if not state["eligible"].get(str(video_id)):
+                return False  # queued before the flag was on -> never backfilled
+            if youtube_video_id in state["videos"]:
+                return False
+            state["videos"][youtube_video_id] = {
+                "video_id": video["id"], "channel_key": channel_key,
+                "story_id": video.get("story_id"), "status": "pending",
+                "published_at": now.isoformat(timespec="seconds"),
+                "attempts": 0, "last_error": None, "cover_path": None,
+            }
+            save_state(state)
         return True
     except Exception as e:  # noqa: BLE001
         logger.warning("Cover enrolment failed (non-fatal): %s", e)
@@ -159,7 +185,7 @@ def _pick_background(state: dict, video: dict, story_key: str | None) -> str | N
     bg_dir = os.path.join(COVER_DIR, "backgrounds")
     os.makedirs(bg_dir, exist_ok=True)
     recent = state["recent_backgrounds"][-RECENT_COVERS:]
-    query = (video.get("thumbnail_prompt") or "").strip() or config.DRAMA_PHOTO_GENERIC_QUERY
+    query = _story_prompt(video) or config.DRAMA_PHOTO_GENERIC_QUERY
     chosen_key, chosen_path = None, None
     try:
         candidates = []
@@ -310,7 +336,14 @@ def tick(now: datetime | None = None, service_factory=None, get_video=None) -> d
             logger.warning("Cover tick error for %s (non-fatal): %s", yt_id, type(e).__name__)
             summary["pending"] += 1
     try:
-        save_state(state)
+        with _STATE_LOCK:
+            # Merge into a fresh read so eligibility/enrolment saved by other
+            # hooks while this tick was running is not lost.
+            fresh = load_state()
+            fresh["videos"].update(state["videos"])
+            for key in ("alerts", "recent_backgrounds", "story_backgrounds"):
+                fresh[key] = state[key]
+            save_state(fresh)
     except Exception as e:  # noqa: BLE001
         logger.warning("Cover state save failed: %s", e)
     return summary

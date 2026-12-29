@@ -274,6 +274,30 @@ class TestBackgrounds(CoverBase):
         self.tick(T0 + timedelta(minutes=5))
         self.assertEqual(dc.load_state()["recent_backgrounds"][-1], "pexels:100")
 
+    def test_query_comes_from_story_rewritten_content(self):
+        queries = []
+        self.stills = []
+        dc.search_stills = lambda q: queries.append(q) or []
+        video = {"id": 7, "story_id": 3, "video_path": "/x/7.mp4"}
+        story = {"rewritten_content": json.dumps({"thumbnail_prompt": "empty fridge"})}
+        with patch("storage.stories.get_story", return_value=story):
+            dc._pick_background(dc._empty_state(), video, "3")
+        self.assertEqual(queries, ["empty fridge"])
+
+    def test_tick_does_not_drop_eligibility_saved_meanwhile(self):
+        self.add_video(1)
+        self.add_video(2)
+        self.publish(1, "YT1")
+        orig = yu.get_processing_status
+
+        def status_and_enqueue(service, yt_id):
+            dc.mark_eligible(self.videos[2], "drama_youtube")  # approval mid-tick
+            return "succeeded"
+
+        with patch.object(yu, "get_processing_status", side_effect=status_and_enqueue):
+            self.tick(T0 + timedelta(minutes=5))
+        self.assertTrue(dc.on_published(2, "drama_youtube", "YT2", now=T0))
+
     def test_frame_fallback_when_pexels_empty(self):
         self.add_video(1)
         self.publish(1, "YT1")
