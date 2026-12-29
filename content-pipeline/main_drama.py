@@ -846,6 +846,22 @@ def run_daily(steps: list[str] | None = None, limit: int | None = None) -> dict:
                 logger.warning("Không đếm được kho truyện đã chấm điểm "
                                "(chạy collect+score như thường): %s", e)
 
+    # Arctic Shift đang được ghi nhận là hỏng → thử lại đúng 1 request mỗi ngày,
+    # kể cả ngày bỏ qua bước thu thập, để biết ngay khi nguồn sống lại.
+    arctic_down = False
+    if "collect" in steps:
+        try:
+            from collectors.arctic_drama_collector import check_recovery
+            state = check_recovery()
+            arctic_down = state == "down"
+            if state == "recovered":
+                summary["arctic_note"] = ("✅ Arctic Shift đã hoạt động lại: "
+                                          "tự dùng lại nguồn truyện này")
+        except Exception as e:
+            arctic_down = True
+            logger.error("Arctic recovery check failed: %s", e)
+            summary["errors"].append(f"arctic_check: {e}")
+
     if "collect" in steps and not skip_collect_score:
         collected = 0
         # Lemmy (open Reddit-alternative) + Arctic Shift
@@ -857,10 +873,20 @@ def run_daily(steps: list[str] | None = None, limit: int | None = None) -> dict:
             ("gsheet", "collectors.gsheet_drama_importer", "collect_all_gsheet"),
             ("arctic", "collectors.arctic_drama_collector", "collect_all_arctic"),
         ):
+            if name == "arctic" and arctic_down:
+                continue
             try:
                 mod = __import__(collector, fromlist=["*"])
                 collected += getattr(mod, fn_name)()
             except Exception as e:
+                # Cả dịch vụ hỏng: báo một lần rồi để check_recovery theo dõi,
+                # không lặp lại thành lỗi mỗi sáng.
+                if type(e).__name__ == "ArcticOutageError":
+                    logger.warning("Collect (arctic) paused: %s", e)
+                    summary["arctic_note"] = (
+                        "🔌 Arctic Shift đang hỏng: tạm nghỉ nguồn truyện này, "
+                        "mỗi sáng tự thử lại và báo khi dùng được")
+                    continue
                 logger.error("Collect (%s) failed: %s", name, e)
                 summary["errors"].append(f"collect[{name}]: {e}")
         # Daily HuggingFace AITA import — the reliable drama source (issue #90).
@@ -978,6 +1004,8 @@ def _send_summary_safe(summary: dict) -> None:
                 f"(ngưỡng {skipped['threshold']})")
         if "collected" in summary:
             lines.append(f"📥 Thu thập: {summary['collected']} story mới")
+        if summary.get("arctic_note"):
+            lines.append(summary["arctic_note"])
         # Chỉ nhắc khi THẬT SỰ có bản trùng bị loại — ngày sạch không thêm dòng
         # rác vào tin sáng (issue #120).
         if summary.get("duplicates_removed"):
