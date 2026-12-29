@@ -23,8 +23,8 @@ logger = logging.getLogger(__name__)
 COVER_W, COVER_H = 1080, 1920
 SAFE_RATIO = 0.8
 SAFE_RECT = (
-    int(COVER_W * (1 - SAFE_RATIO) / 2), int(COVER_H * (1 - SAFE_RATIO) / 2),
-    int(COVER_W * (1 + SAFE_RATIO) / 2), int(COVER_H * (1 + SAFE_RATIO) / 2),
+    round(COVER_W * (1 - SAFE_RATIO) / 2), round(COVER_H * (1 - SAFE_RATIO) / 2),
+    round(COVER_W * (1 + SAFE_RATIO) / 2), round(COVER_H * (1 + SAFE_RATIO) / 2),
 )  # (108, 192, 972, 1728)
 MAX_LINES = 5
 START_FONT = 130
