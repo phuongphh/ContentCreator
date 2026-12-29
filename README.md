@@ -152,6 +152,30 @@ Biến story đã Việt hoá (Phase 3) thành video Shorts thật — audio, h�
   ```
 - Chi tiết thiết kế: [`docs/current/phase-4-detailed.md`](docs/current/phase-4-detailed.md).
 
+## Drama Shorts covers (flag `DRAMA_COVER_ENABLED`, mặc định TẮT)
+
+Cover 9:16 JPG (1080×1920) cho video drama YouTube **mới** — dùng Pexels + YouTube
+hiện có, không thêm AI/dịch vụ trả phí:
+
+- `video/cover_renderer.py` — render ảnh (nền tối, tiêu đề đậm trong vùng giữa 80%,
+  tối đa 5 dòng; multipart có badge `PHẦN i/N`, metadata video không đổi).
+- `publisher/drama_cover.py` — trạng thái cover lưu RIÊNG theo YouTube video id
+  (`storage/drama_covers.json`); mỗi tick của `scheduler.post_scheduler` kiểm tra
+  `processingStatus`, chỉ gọi `thumbnails.set` sau `succeeded`, cửa sổ cứng 24h kể từ
+  lúc đăng, thành công là terminal. Chỉ video được xếp lịch SAU khi bật cờ mới đủ điều
+  kiện (không backfill). Chỉ lỗi 403 + reason `forbidden` + đúng message "The
+  authenticated user doesn't have permissions to upload and set custom video
+  thumbnails" mới báo Telegram (1 lần/kênh cho tới khi có cover thành công).
+- Ảnh mẫu cho PR (offline, dùng renderer thật + nền fixture, không gọi dịch vụ nào):
+
+  ```bash
+  cd content-pipeline
+  python -m video.cover_samples --out /tmp/cover_samples
+  ```
+
+  Output: `cover_short.jpg`, `cover_long.jpg`, `cover_part_1.jpg`, `cover_part_2.jpg`,
+  `cover_two_part_side_by_side.jpg` (3 exhibit: short, long, side-by-side 2 phần).
+
 ## Cài đặt
 
 ```bash

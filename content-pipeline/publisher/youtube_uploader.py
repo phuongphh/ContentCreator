@@ -401,6 +401,75 @@ def upload_to_youtube(video_id: int, channel_key: str,
     return {"youtube_video_id": youtube_video_id, "url": url}
 
 
+THUMBNAIL_DENIED_MESSAGE = (
+    "The authenticated user doesn't have permissions to upload and set "
+    "custom video thumbnails"
+)
+
+
+def _norm_quotes(text: str) -> str:
+    return " ".join((text or "").replace("’", "'").replace("‘", "'").split())
+
+
+def parse_http_error(exc: BaseException) -> dict:
+    """{'status', 'reason', 'message'} of a Google API error (duck-typed, never raises).
+
+    `reason` is the structured reason of the first error entry (e.g. "forbidden");
+    `message` is the text YouTube returned. Neither includes headers or credentials.
+    """
+    status = getattr(getattr(exc, "resp", None), "status", None)
+    if status is None:
+        status = getattr(exc, "status_code", None)
+    reason, message = None, ""
+    content = getattr(exc, "content", None)
+    try:
+        if isinstance(content, (bytes, bytearray)):
+            content = content.decode("utf-8", "replace")
+        data = json.loads(content) if content else {}
+        err = data.get("error", {}) if isinstance(data, dict) else {}
+        if isinstance(err, dict):
+            message = str(err.get("message") or "")
+            errors = err.get("errors") or []
+            if errors and isinstance(errors[0], dict):
+                reason = errors[0].get("reason")
+                message = message or str(errors[0].get("message") or "")
+    except (ValueError, TypeError, AttributeError):
+        pass
+    try:
+        status = int(status) if status is not None else None
+    except (TypeError, ValueError):
+        status = None
+    return {"status": status, "reason": reason, "message": message}
+
+
+def is_thumbnail_permission_denied(exc: BaseException) -> bool:
+    """True ONLY for the confirmed denial: HTTP 403 + reason 'forbidden' + the
+    exact "doesn't have permissions to upload and set custom video thumbnails"
+    message. A generic 403 is NOT proof."""
+    info = parse_http_error(exc)
+    return (info["status"] == 403 and info["reason"] == "forbidden"
+            and _norm_quotes(THUMBNAIL_DENIED_MESSAGE) in _norm_quotes(info["message"]))
+
+
+def get_processing_status(service, youtube_video_id: str) -> str | None:
+    """videos.list processingDetails.processingStatus ('processing', 'succeeded', ...)."""
+    resp = service.videos().list(part="processingDetails", id=youtube_video_id).execute()
+    items = (resp or {}).get("items") or []
+    if not items:
+        return None
+    return (items[0].get("processingDetails") or {}).get("processingStatus")
+
+
+def set_cover(service, youtube_video_id: str, image_path: str) -> None:
+    """thumbnails.set with a JPG; raises on any API error (caller classifies)."""
+    from googleapiclient.http import MediaFileUpload
+    service.thumbnails().set(
+        videoId=youtube_video_id,
+        media_body=MediaFileUpload(image_path, mimetype="image/jpeg"),
+    ).execute()
+    _record_quota_safe(UNITS_THUMBNAIL_SET, note=f"thumbnails.set cover {youtube_video_id}")
+
+
 def upload_caption(video_url_or_id: str, srt_path: str,
                    language: str = "vi", name: str = "Tiếng Việt",
                    token_file: str | None = None) -> bool:

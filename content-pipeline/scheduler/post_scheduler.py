@@ -225,6 +225,7 @@ def schedule_video(video_id: int, channel_key: str,
             if existing:
                 return existing
             continue
+        _cover_hook("mark_eligible", video, channel_key)
         return scheduled_posts.get_post(post_id)
 
     logger.error(
@@ -347,6 +348,8 @@ def run_tick(now: datetime | None = None) -> dict:
             if url_or_error:
                 update_video_publish_url(post["video_id"], url_or_error)
             _notify_published_safe(post, url_or_error)
+            _cover_hook("on_published", post["video_id"], post["channel_key"],
+                        platform_video_id, now)
             summary["uploaded"] += 1
         else:
             scheduled_posts.mark_failed(post["id"], url_or_error or "unknown error")
@@ -363,9 +366,25 @@ def run_tick(now: datetime | None = None) -> dict:
             _alert_safe(msg)
             summary["failed"] += 1
 
+    _cover_hook("tick", now=now)
+
     if any(summary.values()):
         logger.info("Scheduler tick: %s", summary)
     return summary
+
+
+def _cover_hook(name: str, *args, **kwargs):
+    """Drama cover hooks (flag DRAMA_COVER_ENABLED). Isolated from publishing:
+    flag off → no-op, and no cover error can affect a post or the tick."""
+    try:
+        import config_drama
+        if not config_drama.DRAMA_COVER_ENABLED:
+            return None
+        from publisher import drama_cover
+        return getattr(drama_cover, name)(*args, **kwargs)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Drama cover hook %s failed (non-fatal): %s", name, type(e).__name__)
+        return None
 
 
 def requeue_post(post_id: int, in_minutes: int = 1,
