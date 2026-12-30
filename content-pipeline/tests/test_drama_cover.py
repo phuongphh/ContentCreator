@@ -274,15 +274,53 @@ class TestBackgrounds(CoverBase):
         self.tick(T0 + timedelta(minutes=5))
         self.assertEqual(dc.load_state()["recent_backgrounds"][-1], "pexels:100")
 
-    def test_query_comes_from_story_rewritten_content(self):
+    def _pick(self, rewritten, stills_for, state=None):
+        """(queries searched, state) after picking a background for one story."""
         queries = []
-        self.stills = []
-        dc.search_stills = lambda q: queries.append(q) or []
+        state = state or dc._empty_state()
+
+        def search(q):
+            queries.append(q)
+            return stills_for(q)
+
         video = {"id": 7, "story_id": 3, "video_path": "/x/7.mp4"}
-        story = {"rewritten_content": json.dumps({"thumbnail_prompt": "empty fridge"})}
-        with patch("storage.stories.get_story", return_value=story):
-            dc._pick_background(dc._empty_state(), video, "3")
-        self.assertEqual(queries, ["empty fridge"])
+        with patch("storage.stories.get_story",
+                   return_value={"rewritten_content": json.dumps(rewritten)}), \
+             patch.object(dc, "search_stills", side_effect=search):
+            dc._pick_background(state, video, "3")
+        return queries, state
+
+    STORY = {
+        "thumbnail_prompt": "Cô gái trẻ đứng ở ban công căn hộ, tay cầm điện thoại, " * 3,
+        "bg_queries": {"opening": ["hospital corridor night", "phone on table"],
+                       "context": "wedding ring on table",
+                       "turn": "rain on car window"},
+    }
+
+    def test_story_english_phrase_is_searched_first(self):
+        queries, state = self._pick(self.STORY, lambda q: [photo(1)])
+        self.assertEqual(queries, ["hospital corridor night"])
+        self.assertEqual(state["recent_backgrounds"], ["pexels:1"])
+
+    def test_empty_searches_fall_back_in_order_down_to_the_generic_mood(self):
+        generic = dc.config.DRAMA_PHOTO_GENERIC_QUERY
+        queries, state = self._pick(
+            self.STORY, lambda q: [photo(9)] if q == generic else [])
+        self.assertEqual(queries, ["hospital corridor night", "rain on car window",
+                                   self.STORY["thumbnail_prompt"][:80].strip(), generic])
+        self.assertEqual(state["recent_backgrounds"], ["pexels:9"])  # photo, not a frame
+
+    def test_recent_photo_of_first_phrase_moves_on_to_the_next_phrase(self):
+        state = dc._empty_state()
+        state["recent_backgrounds"] = ["pexels:1"]
+        queries, state = self._pick(
+            self.STORY, lambda q: [photo(1)] if "hospital" in q else [photo(2)], state)
+        self.assertEqual(queries, ["hospital corridor night", "rain on car window"])
+        self.assertEqual(state["recent_backgrounds"][-1], "pexels:2")
+
+    def test_story_without_phrases_uses_its_image_description(self):
+        queries, _ = self._pick({"thumbnail_prompt": "empty fridge"}, lambda q: [])
+        self.assertEqual(queries, ["empty fridge", dc.config.DRAMA_PHOTO_GENERIC_QUERY])
 
     def test_tick_does_not_drop_eligibility_saved_meanwhile(self):
         self.add_video(1)

@@ -48,24 +48,35 @@ COVER_DIR = data_path(
 _STATE_LOCK = threading.RLock()
 
 
-def _story_prompt(video: dict) -> str:
-    """thumbnail_prompt of the associated story (stored in rewritten_content JSON)."""
-    direct = (video.get("thumbnail_prompt") or "").strip()
-    if direct:
-        return direct
+# Beats that say most about the story, in the order they are searched.
+_COVER_BEATS = ("opening", "turn", "escalation")
+
+
+def _background_queries(video: dict) -> list[str]:
+    """Pexels searches for one cover, best first.
+
+    The story's short English scene phrases come first: `thumbnail_prompt` is a
+    long, often Vietnamese, image description that a stock search matches badly.
+    The channel's generic mood is last, so an empty search still finds a photo.
+    """
+    data: dict = {}
     try:
-        if not video.get("story_id"):
-            return ""
-        from storage.stories import get_story
-        story = get_story(video["story_id"]) or {}
-        data = story.get("rewritten_content")
-        if isinstance(data, str):
-            data = json.loads(data)
-        if isinstance(data, dict):
-            return str(data.get("thumbnail_prompt") or "").strip()
+        if video.get("story_id"):
+            from storage.stories import get_story
+            raw = (get_story(video["story_id"]) or {}).get("rewritten_content")
+            raw = json.loads(raw) if isinstance(raw, str) else raw
+            data = raw if isinstance(raw, dict) else {}
     except Exception as e:  # noqa: BLE001
-        logger.warning("Story prompt lookup failed (non-fatal): %s", e)
-    return ""
+        logger.warning("Story lookup for cover failed (non-fatal): %s", e)
+    from processors.drama_bg_queries import extract_bg_queries
+    phrases = extract_bg_queries(data)
+    queries = []
+    for beat in _COVER_BEATS:
+        value = phrases.get(beat)
+        queries.append(value[0] if isinstance(value, list) else value)
+    queries.append(str(data.get("thumbnail_prompt") or "").strip()[:80])
+    queries.append(config.DRAMA_PHOTO_GENERIC_QUERY)
+    return list(dict.fromkeys(q for q in queries if q))
 
 
 def enabled() -> bool:
@@ -176,6 +187,15 @@ def extract_frame(video_path: str, out_path: str) -> bool:
         return False
 
 
+def _first_downloaded(candidates: list, bg_dir: str) -> tuple[str | None, str | None]:
+    """(key, path) of the first candidate that is on disk or downloads."""
+    for key, url in candidates:
+        path = os.path.join(bg_dir, key.replace(":", "_") + ".jpg")
+        if os.path.exists(path) or download_still(url, path):
+            return key, path
+    return None, None
+
+
 def _pick_background(state: dict, video: dict, story_key: str | None) -> str | None:
     """Background image path: shared per story, else Pexels still, else video frame."""
     shared = state["story_backgrounds"].get(story_key) if story_key else None
@@ -185,21 +205,22 @@ def _pick_background(state: dict, video: dict, story_key: str | None) -> str | N
     bg_dir = os.path.join(COVER_DIR, "backgrounds")
     os.makedirs(bg_dir, exist_ok=True)
     recent = state["recent_backgrounds"][-RECENT_COVERS:]
-    query = _story_prompt(video) or config.DRAMA_PHOTO_GENERIC_QUERY
     chosen_key, chosen_path = None, None
     try:
-        candidates = []
-        for photo in search_stills(query) or []:
-            src = photo.get("src") or {}
-            url = src.get("large2x") or src.get("large") or src.get("original")
-            if photo.get("id") is not None and url:
-                candidates.append((f"pexels:{photo['id']}", url))
-        fresh = [c for c in candidates if c[0] not in recent]
-        for key, url in fresh + [c for c in candidates if c[0] in recent]:
-            path = os.path.join(bg_dir, key.replace(":", "_") + ".jpg")
-            if os.path.exists(path) or download_still(url, path):
-                chosen_key, chosen_path = key, path
+        used_before = []
+        for query in _background_queries(video):
+            fresh = []
+            for photo in search_stills(query) or []:
+                src = photo.get("src") or {}
+                url = src.get("large2x") or src.get("large") or src.get("original")
+                if photo.get("id") is not None and url:
+                    key = f"pexels:{photo['id']}"
+                    (used_before if key in recent else fresh).append((key, url))
+            chosen_key, chosen_path = _first_downloaded(fresh, bg_dir)
+            if chosen_path:
                 break
+        else:
+            chosen_key, chosen_path = _first_downloaded(used_before, bg_dir)
     except Exception as e:  # noqa: BLE001
         logger.warning("Pexels cover search failed: %s", e)
 
