@@ -33,6 +33,12 @@ DRAMA_CATEGORY_STOCK_MIN = int(os.getenv("DRAMA_CATEGORY_STOCK_MIN", "2"))
 # scorer-suggested part count is 2 or 3 is told as that many narrative videos.
 DRAMA_MULTIPART_ENABLED = os.getenv(
     "DRAMA_MULTIPART_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
+# Owner-approved Shorts covers for NEW drama YouTube videos (publisher/drama_cover.py).
+# OFF (default) = no cover rendering/queueing, no Telegram notice, no extra YouTube
+# requests. Turning it on never backfills videos already published or queued: only
+# videos queued while the flag is on are eligible.
+DRAMA_COVER_ENABLED = os.getenv(
+    "DRAMA_COVER_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
 DRAMA_MULTIPART_MIN_SCORE = float(os.getenv("DRAMA_MULTIPART_MIN_SCORE", "80"))
 # Max words of the cliffhanger sentence that ends every non-final part.
 DRAMA_MULTIPART_CLIFFHANGER_MAX_WORDS = int(
